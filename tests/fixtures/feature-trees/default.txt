@@ -211,6 +211,7 @@ optionstratlib-math -> thiserror
 optionstratlib-math -> tracing
 optionstratlib-math -> utoipa
 optionstratlib-pricing -> chrono
+optionstratlib-pricing -> implied-vol
 optionstratlib-pricing -> num-traits
 optionstratlib-pricing -> optionstratlib-core
 optionstratlib-pricing -> optionstratlib-math
@@ -471,6 +472,7 @@ hmac [zeroize]
 hybrid-array []
 iana-time-zone [fallback]
 iana-time-zone-haiku []
+implied-vol []
 indexmap [default,serde,std]
 inout []
 is-terminal []

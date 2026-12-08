@@ -16,6 +16,14 @@ engine, strategy, plotting, I/O or async runtime.
 Prices, premia and Greeks cross the public boundary as `rust_decimal::Decimal`
 or `Positive`; `f64` stays inside the numerical kernels.
 
+For European calls and puts, `volatility::implied_volatility_jaeckel` applies
+Peter Jäckel's *Let's Be Rational* to the observed premium of one long unit,
+using the spot contract's rate and dividend yield.
+`volatility::black_forward_implied_volatility_jaeckel` takes an undiscounted
+forward premium and time to expiry in years. Both return annualized volatility
+as a fraction (`0.25` means 25%). They select the
+[`Jaeckel` solver from the `implied-vol` crate](https://docs.rs/implied-vol/2.1.0/implied_vol/solver/struct.Jaeckel.html).
+
 ## Place in the workspace
 
 - **Depends on** `optionstratlib-core` and `optionstratlib-math`.

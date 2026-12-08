@@ -72,6 +72,9 @@ fn test_implied_volatility_round_trip_through_the_facade() {
         Ok(price) => price,
         Err(error) => panic!("price is not positive: {error}"),
     };
+    let jaeckel = optionstratlib::volatility::implied_volatility_jaeckel(market_price, &call)
+        .expect("Hull's call has a positive implied volatility");
+    assert!(close(jaeckel.to_dec(), dec!(0.2), dec!(0.00000001)));
     match optionstratlib::volatility::implied_volatility(market_price, &mut call, 100) {
         Ok(volatility) => assert!(
             close(volatility.to_dec(), dec!(0.2), dec!(0.001)),
@@ -94,6 +97,14 @@ fn test_facade_paths_are_the_component_items() {
     same_item(
         optionstratlib::volatility::implied_volatility,
         optionstratlib_pricing::volatility::implied_volatility,
+    );
+    same_item(
+        optionstratlib::volatility::implied_volatility_jaeckel,
+        optionstratlib_pricing::volatility::implied_volatility_jaeckel,
+    );
+    same_item(
+        optionstratlib::volatility::black_forward_implied_volatility_jaeckel,
+        optionstratlib_pricing::volatility::black_forward_implied_volatility_jaeckel,
     );
     let option: optionstratlib_core::model::Options = hull_option(OptionStyle::Call);
     let error: optionstratlib_pricing::error::PricingError =
