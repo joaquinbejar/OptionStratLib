@@ -24,6 +24,38 @@ forward premium and time to expiry in years. Both return annualized volatility
 as a fraction (`0.25` means 25%). They select the
 [`Jaeckel` solver from the `implied-vol` crate](https://docs.rs/implied-vol/2.1.0/implied_vol/solver/struct.Jaeckel.html).
 
+## European IV accuracy and timing
+
+The `jaeckel_iv` integration test checks all six public entry points against 672
+independently priced European calls and puts. It also checks the 50-strike
+benchmark chain, a deep-in-the-money call and put, a 600% IV, and a premium
+only `1e-16` above intrinsic value.
+
+| Public entry point | One call at spot ATM | 50 strikes, sequential |
+| --- | ---: | ---: |
+| `OptionPricing::calculate_implied_volatility` (Newton) | 33.92 µs | 4.271 ms |
+| `implied_volatility` (Newton) | 34.10 µs | 4.293 ms |
+| `calculate_iv` (zero-rate Newton wrapper) | 29.10 µs | 3.770 ms |
+| `implied_volatility_jaeckel` (spot) | 1.774 µs | 92.90 µs |
+| `black_forward_implied_volatility` (bisection) | 2.410 µs | 146.98 µs |
+| `black_forward_implied_volatility_jaeckel` (forward) | 0.552 µs | 30.68 µs |
+
+The fixture has spot 100, 30 days to expiry, a 5% rate, zero dividends and 25%
+volatility. The single call has strike 100. The chain covers strikes 80 through
+129. Forward quotes are prepared before timing. `calculate_iv` receives the
+undiscounted premium and the forward as its zero-rate underlying.
+
+These are Criterion 0.8.2 point estimates from 40 samples on one pinned AMD
+Ryzen 9 5900X core, using rustc 1.100.1, the optimized bench profile, default
+pricing features and `-C target-cpu=native`. To reproduce the checks from the
+workspace root, run
+
+```sh
+cargo test -p optionstratlib-pricing --test jaeckel_iv
+cargo bench -p optionstratlib-pricing --bench volatility -- \
+  'volatility/implied/.*(/atm|_chain/50)$' --sample-size 40 --warm-up-time 2 --measurement-time 5
+```
+
 ## Place in the workspace
 
 - **Depends on** `optionstratlib-core` and `optionstratlib-math`.
