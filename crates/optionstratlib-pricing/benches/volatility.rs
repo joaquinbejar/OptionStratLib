@@ -17,8 +17,8 @@ use optionstratlib_core::utils::{DETERMINISTIC_RNG_DEFAULT_SEED, TimeFrame, dete
 use optionstratlib_pricing::pricing::{OptionPricing, black_scholes};
 use optionstratlib_pricing::volatility::{
     adjust_volatility, calculate_iv, constant_volatility, ewma_volatility, garch_volatility,
-    historical_volatility, implied_volatility, simulate_heston_volatility,
-    uncertain_volatility_bounds,
+    historical_volatility, implied_volatility, implied_volatility_jaeckel,
+    simulate_heston_volatility, uncertain_volatility_bounds,
 };
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
@@ -85,6 +85,11 @@ fn bench_implied_volatility(c: &mut Criterion) {
         bench_ok(&mut group, &format!("implied_volatility/{label}"), || {
             implied_volatility(black_box(market), &mut solver_option, 100)
         });
+        bench_ok(
+            &mut group,
+            &format!("implied_volatility_jaeckel/{label}"),
+            || implied_volatility_jaeckel(black_box(market), black_box(&option)),
+        );
         bench_ok(&mut group, &format!("calculate_iv/{label}"), || {
             calculate_iv(
                 black_box(market),
@@ -98,18 +103,27 @@ fn bench_implied_volatility(c: &mut Criterion) {
     }
 
     // Solving the smile of a 50-strike chain, one solve per strike.
-    let chain: Vec<(Options, Decimal)> = (0..50)
+    let chain: Vec<(Options, Positive)> = (0..50)
         .map(|i| {
             let option = call_at(80.0 + f64::from(i));
             let price = black_scholes(&option).expect("the fixture prices");
-            (option, price)
+            (
+                option,
+                Positive::new_decimal(price).expect("a call price is non-negative"),
+            )
         })
         .collect();
     group.throughput(Throughput::Elements(chain.len() as u64));
     bench_ok(&mut group, "calculate_implied_volatility_chain/50", || {
         chain
             .iter()
-            .map(|(o, p)| black_box(o).calculate_implied_volatility(black_box(*p)))
+            .map(|(o, p)| black_box(o).calculate_implied_volatility(black_box(p.to_dec())))
+            .collect::<Result<Vec<_>, _>>()
+    });
+    bench_ok(&mut group, "implied_volatility_jaeckel_chain/50", || {
+        chain
+            .iter()
+            .map(|(o, p)| implied_volatility_jaeckel(black_box(*p), black_box(o)))
             .collect::<Result<Vec<_>, _>>()
     });
     group.finish();

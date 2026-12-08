@@ -95,6 +95,7 @@ optionstratlib-math -> statrs
 optionstratlib-math -> thiserror
 optionstratlib-math -> tracing
 optionstratlib-pricing -> chrono
+optionstratlib-pricing -> implied-vol
 optionstratlib-pricing -> num-traits
 optionstratlib-pricing -> optionstratlib-core
 optionstratlib-pricing -> optionstratlib-math
@@ -184,6 +185,7 @@ either [std,use_std]
 expiration_date []
 financial_types [default,std]
 getrandom [std,sys_rng]
+implied-vol []
 itertools [default,use_alloc,use_std]
 itoa []
 libc []
