@@ -177,6 +177,7 @@ optionstratlib-math -> statrs
 optionstratlib-math -> thiserror
 optionstratlib-math -> tracing
 optionstratlib-pricing -> chrono
+optionstratlib-pricing -> implied-vol
 optionstratlib-pricing -> num-traits
 optionstratlib-pricing -> optionstratlib-core
 optionstratlib-pricing -> optionstratlib-math
@@ -386,6 +387,7 @@ futures-util [alloc,slab,std]
 getrandom [std,sys_rng]
 hermit-abi [default]
 ident_case []
+implied-vol []
 is-terminal []
 itertools [default,use_alloc,use_std]
 itoa []

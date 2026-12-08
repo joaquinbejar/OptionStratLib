@@ -298,6 +298,7 @@ ab_glyph_rasterizer = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
 rand = { version = "0.10" }
 statrs = "0.19"
+implied-vol = { version = "2.1", default-features = false }
 tracing-subscriber = { version = "0.3"}
 num-traits = "0.2"
 serde_json = "1.0"

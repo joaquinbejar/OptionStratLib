@@ -164,7 +164,8 @@
 //! ## Implementation Notes
 //!
 //! - All volatility calculations ensure non-negative results
-//! - Implied volatility uses Newton-Raphson method with bounds
+//! - `implied_volatility` uses bracketed Newton iteration. `implied_volatility_jaeckel`
+//!   and `black_forward_implied_volatility_jaeckel` select Let's Be Rational for European quotes.
 //! - Surface interpolation uses bilinear interpolation
 //! - Time scaling follows the square root of time rule
 //! - Numerical stability is ensured through bounds checking
@@ -178,6 +179,7 @@
 //! - GARCH by Bollerslev (1986)
 
 mod arbitrage;
+mod jaeckel;
 mod surface;
 mod svi;
 mod traits;
@@ -187,6 +189,7 @@ pub use arbitrage::{
     StaticArbitrageReport, StaticArbitrageUnevaluatedPoint, StaticArbitrageViolation,
     TotalVarianceSlice, check_butterfly, check_calendar, check_static_arbitrage,
 };
+pub use jaeckel::{black_forward_implied_volatility_jaeckel, implied_volatility_jaeckel};
 
 pub use surface::{
     BaselineComparison, ExtrapolationPolicy, ImpliedVolatilitySurface,
