@@ -162,7 +162,6 @@ tracing -> tracing-core
 tracing-attributes -> proc-macro2
 tracing-attributes -> quote
 tracing-attributes -> syn
-tracing-core -> once_cell
 uuid -> getrandom
 uuid -> serde_core
 wide -> bytemuck
@@ -194,7 +193,6 @@ num-complex [std]
 num-integer [i128,std]
 num-rational [std]
 num-traits [default,i128,libm,std]
-once_cell [alloc,default,race,std]
 option_type []
 optionstratlib [math,pricing,simulation]
 optionstratlib-core []
@@ -226,7 +224,7 @@ thiserror [default,std]
 thiserror-impl []
 tracing [attributes,default,std,tracing-attributes]
 tracing-attributes []
-tracing-core [once_cell,std]
+tracing-core [std]
 typenum []
 unicode-ident []
 uuid [default,rng,serde,std,v4]
