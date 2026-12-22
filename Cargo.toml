@@ -253,7 +253,7 @@ rust-version = "1.89"
 authors = ["Joaquin Bejar <jb@taunais.com>"]
 license = "MIT"
 repository = "https://github.com/joaquinbejar/OptionStratLib"
-homepage = "https://github.com/joaquinbejar/OptionStratLib"
+homepage = "https://quantstratum.com/en/open-source"
 
 [workspace.dependencies]
 # Inter-crate dependencies: path for the workspace, version for crates.io
