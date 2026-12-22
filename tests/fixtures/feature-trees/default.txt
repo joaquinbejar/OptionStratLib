@@ -344,7 +344,6 @@ tracing -> tracing-core
 tracing-attributes -> proc-macro2
 tracing-attributes -> quote
 tracing-attributes -> syn
-tracing-core -> once_cell
 utoipa -> indexmap
 utoipa -> serde
 utoipa -> serde_json
@@ -494,7 +493,6 @@ num-conv []
 num-integer [i128,std]
 num-rational [std]
 num-traits [default,i128,libm,std]
-once_cell [alloc,default,race,std]
 option_type [clock,utoipa]
 optionstratlib [analytics,backtest,clock,default,io,market,math,pricing,schema,simulation,strategies,synthetic,visualization]
 optionstratlib-analytics [clock,schema]
@@ -547,7 +545,7 @@ time [alloc,std,wasm-bindgen]
 time-core []
 tracing [attributes,default,std,tracing-attributes]
 tracing-attributes []
-tracing-core [once_cell,std]
+tracing-core [std]
 typed-path []
 typenum [const-generics]
 unicode-ident []

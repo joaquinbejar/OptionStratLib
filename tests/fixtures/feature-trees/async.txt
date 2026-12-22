@@ -73,7 +73,6 @@ jobserver -> libc
 js-sys -> cfg-if
 js-sys -> futures-util
 js-sys -> wasm-bindgen
-lock_api -> scopeguard
 lzma-rust2 -> sha2
 matrixmultiply -> autocfg
 matrixmultiply -> rawpointer
@@ -165,13 +164,6 @@ optionstratlib-pricing -> serde
 optionstratlib-pricing -> statrs
 optionstratlib-pricing -> thiserror
 optionstratlib-pricing -> tracing
-parking_lot -> lock_api
-parking_lot -> parking_lot_core
-parking_lot_core -> cfg-if
-parking_lot_core -> libc
-parking_lot_core -> redox_syscall
-parking_lot_core -> smallvec
-parking_lot_core -> windows-link
 pbkdf2 -> digest
 pbkdf2 -> hmac
 positive -> approx
@@ -191,7 +183,6 @@ rayon -> either
 rayon -> rayon-core
 rayon-core -> crossbeam-deque
 rayon-core -> crossbeam-utils
-redox_syscall -> bitflags
 rust_decimal -> arrayvec
 rust_decimal -> num-traits
 rust_decimal -> serde
@@ -243,12 +234,11 @@ time -> time-core
 tokio -> bytes
 tokio -> libc
 tokio -> mio
-tokio -> parking_lot
 tokio -> pin-project-lite
 tokio -> signal-hook-registry
 tokio -> socket2
 tokio -> tokio-macros
-tokio -> windows-sys
+tokio -> windows-link
 tokio-macros -> proc-macro2
 tokio-macros -> quote
 tokio-macros -> syn
@@ -258,7 +248,6 @@ tracing -> tracing-core
 tracing-attributes -> proc-macro2
 tracing-attributes -> quote
 tracing-attributes -> syn
-tracing-core -> once_cell
 uuid -> getrandom
 uuid -> serde_core
 wasm-bindgen -> cfg-if
@@ -366,7 +355,6 @@ js-sys [default,std,unsafe-eval]
 libbz2-rs-sys [rust-allocator]
 libc [default,extra_traits,std]
 libm [arch,default]
-lock_api [atomic_usize,default]
 log []
 lzma-rust2 [encoder,optimization,sha2,std,xz]
 matrixmultiply [avx512,default,std]
@@ -379,15 +367,12 @@ num-conv []
 num-integer [i128,std]
 num-rational [std]
 num-traits [default,i128,libm,std]
-once_cell [alloc,default,race,std]
 option_type []
 optionstratlib [async,io,market,math,pricing]
 optionstratlib-core []
 optionstratlib-market [async,io]
 optionstratlib-math []
 optionstratlib-pricing []
-parking_lot [default]
-parking_lot_core []
 pbkdf2 [default,hmac]
 pin-project-lite []
 pkg-config []
@@ -403,13 +388,11 @@ rand_distr [alloc,default,std]
 rawpointer []
 rayon []
 rayon-core []
-redox_syscall [default,userspace]
 rust_decimal [default,maths,serde,std]
 rust_decimal_macros [default]
 rustversion []
 ryu []
 safe_arch [bytemuck,default]
-scopeguard []
 serde [alloc,default,derive,serde_derive,std]
 serde_core [alloc,default,result,std]
 serde_derive [default]
@@ -421,7 +404,6 @@ signal-hook-registry []
 simba [std,wide]
 simd-adler32 [std]
 slab [std]
-smallvec []
 socket2 [all]
 statrs [default,nalgebra,rand,std]
 syn [clone-impls,default,derive,extra-traits,full,parsing,printing,proc-macro,visit,visit-mut]
@@ -429,11 +411,11 @@ thiserror [default,std]
 thiserror-impl []
 time [alloc,std,wasm-bindgen]
 time-core []
-tokio [bytes,default,fs,full,io-std,io-util,libc,macros,mio,net,parking_lot,process,rt,rt-multi-thread,signal,signal-hook-registry,socket2,sync,time,tokio-macros,windows-sys]
+tokio [bytes,default,fs,full,io-std,io-util,libc,macros,mio,net,process,rt,rt-multi-thread,signal,signal-hook-registry,socket2,sync,time,tokio-macros]
 tokio-macros []
 tracing [attributes,default,std,tracing-attributes]
 tracing-attributes []
-tracing-core [once_cell,std]
+tracing-core [std]
 typed-path []
 typenum [const-generics]
 unicode-ident []
@@ -445,7 +427,7 @@ wasm-bindgen-macro-support []
 wasm-bindgen-shared []
 wide [std]
 windows-link []
-windows-sys [Wdk,Wdk_Foundation,Wdk_Storage,Wdk_Storage_FileSystem,Wdk_System,Wdk_System_IO,Win32,Win32_Foundation,Win32_Networking,Win32_Networking_WinSock,Win32_Security,Win32_Security_Authorization,Win32_Storage,Win32_Storage_FileSystem,Win32_System,Win32_System_Console,Win32_System_Diagnostics,Win32_System_Diagnostics_Debug,Win32_System_IO,Win32_System_Pipes,Win32_System_SystemServices,Win32_System_Threading,Win32_System_WindowsProgramming,default]
+windows-sys [Wdk,Wdk_Foundation,Wdk_Storage,Wdk_Storage_FileSystem,Wdk_System,Wdk_System_IO,Win32,Win32_Foundation,Win32_Networking,Win32_Networking_WinSock,Win32_Security,Win32_Security_Authorization,Win32_Storage,Win32_Storage_FileSystem,Win32_System,Win32_System_Diagnostics,Win32_System_Diagnostics_Debug,Win32_System_IO,Win32_System_Pipes,Win32_System_Threading,Win32_System_WindowsProgramming,default]
 zeroize [alloc,default,derive,zeroize_derive]
 zeroize_derive []
 zip [_bzip2_any,_deflate-any,aes-crypto,bzip2,default,deflate,deflate-flate2,deflate-flate2-zlib-rs,deflate-zopfli,deflate64,lzma,ppmd,time,xz,zstd]

@@ -227,7 +227,6 @@ tracing -> tracing-core
 tracing-attributes -> proc-macro2
 tracing-attributes -> quote
 tracing-attributes -> syn
-tracing-core -> once_cell
 uuid -> getrandom
 uuid -> serde_core
 wasm-bindgen -> cfg-if
@@ -344,7 +343,6 @@ num-conv []
 num-integer [i128,std]
 num-rational [std]
 num-traits [default,i128,libm,std]
-once_cell [alloc,default,race,std]
 option_type []
 optionstratlib [io,market,math,pricing]
 optionstratlib-core []
@@ -389,7 +387,7 @@ time [alloc,std,wasm-bindgen]
 time-core []
 tracing [attributes,default,std,tracing-attributes]
 tracing-attributes []
-tracing-core [once_cell,std]
+tracing-core [std]
 typed-path []
 typenum [const-generics]
 unicode-ident []
