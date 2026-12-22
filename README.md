@@ -1733,6 +1733,12 @@ longer reads the same way.
 
 
 
+## QuantStratum
+
+OptionStratLib is maintained by [QuantStratum](https://quantstratum.com/en), which builds exchange and trading software. See its [open source projects](https://quantstratum.com/en/open-source).
+
+- [Chainwalk](https://chainwalk.quantstratum.com): a browser simulator for multi-leg option positions. It takes its pricing, Greeks and strategy catalog from this library.
+
 ## Contribution and Contact
 
 We welcome contributions to this project! If you would like to contribute, please follow these steps:
