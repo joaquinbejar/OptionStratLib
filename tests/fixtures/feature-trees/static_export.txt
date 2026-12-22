@@ -374,7 +374,6 @@ tracing -> tracing-core
 tracing-attributes -> proc-macro2
 tracing-attributes -> quote
 tracing-attributes -> syn
-tracing-core -> once_cell
 uuid -> getrandom
 uuid -> serde_core
 wasm-bindgen -> cfg-if
@@ -539,7 +538,7 @@ thiserror-impl []
 tokio [rt,time]
 tracing [attributes,default,std,tracing-attributes]
 tracing-attributes []
-tracing-core [once_cell,std]
+tracing-core [std]
 typeid []
 typenum []
 unicode-ident []
