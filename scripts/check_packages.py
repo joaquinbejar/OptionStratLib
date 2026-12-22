@@ -55,6 +55,7 @@ EDITION = "2024"
 RUST_VERSION = "1.89"
 LICENSE = "MIT"
 URL = "https://github.com/joaquinbejar/OptionStratLib"
+HOMEPAGE = "https://quantstratum.com/en/open-source"
 FACADE = "optionstratlib"
 COMPONENTS = [
     "optionstratlib-core",
@@ -161,7 +162,7 @@ def metadata_problems(package: dict) -> list[str]:
         "rust_version": RUST_VERSION,
         "license": LICENSE,
         "repository": URL,
-        "homepage": URL,
+        "homepage": HOMEPAGE,
     }
     for field, value in expected.items():
         if package.get(field) != value:
