@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Two functions in `volatility` use Peter Jäckel's *Let's Be Rational* to recover annualized
+  volatility for European calls and puts. `implied_volatility_jaeckel` takes an observed premium
+  per long unit and a spot option contract. `black_forward_implied_volatility_jaeckel` takes an
+  undiscounted premium, forward, strike, maturity in years and option style.
+
 ## [0.24.6] - 2026-11-18
 
 Only `optionstratlib-pricing` (at 0.24.4) and `optionstratlib` (at 0.24.6) are released;

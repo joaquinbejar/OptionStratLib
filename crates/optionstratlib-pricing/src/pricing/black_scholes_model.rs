@@ -7,6 +7,7 @@ use crate::error::PricingError;
 use crate::kernels::{
     big_n, calculate_d_values, calculate_d_values_with_yield, d_values_and_time, discount_factor,
 };
+use optionstratlib_core::error::DecimalError;
 use optionstratlib_core::model::Options;
 use optionstratlib_core::model::decimal::{d_exp, d_mul, d_sub};
 use optionstratlib_core::model::payoff::{Payoff, PayoffInfo};
@@ -217,6 +218,33 @@ pub(crate) fn black_scholes_european_with_yield(
 /// to a year fraction, and `PricingError::Decimal` when a discount factor or a discounted leg leaves the `Decimal` range.
 pub(crate) fn european_price_band(option: &Options) -> Result<(Decimal, Decimal), PricingError> {
     let t = option.time_to_expiration()?.to_dec();
+    let (spot_pv, strike_pv) = discounted_european_legs(option, t)?;
+    let band = match option.option_style {
+        OptionStyle::Call => (
+            d_sub(
+                spot_pv,
+                strike_pv,
+                "pricing::black_scholes::band::call_lower",
+            )?,
+            spot_pv,
+        ),
+        OptionStyle::Put => (
+            d_sub(
+                strike_pv,
+                spot_pv,
+                "pricing::black_scholes::band::put_lower",
+            )?,
+            strike_pv,
+        ),
+    };
+    Ok((band.0.max(Decimal::ZERO), band.1))
+}
+
+/// Present values of the underlying and strike at the supplied year fraction.
+pub(crate) fn discounted_european_legs(
+    option: &Options,
+    t: Decimal,
+) -> Result<(Decimal, Decimal), DecimalError> {
     let spot_pv = d_mul(
         option.underlying_price.to_dec(),
         discount_factor(
@@ -237,25 +265,7 @@ pub(crate) fn european_price_band(option: &Options) -> Result<(Decimal, Decimal)
         )?,
         "pricing::black_scholes::band::strike_pv",
     )?;
-    let band = match option.option_style {
-        OptionStyle::Call => (
-            d_sub(
-                spot_pv,
-                strike_pv,
-                "pricing::black_scholes::band::call_lower",
-            )?,
-            spot_pv,
-        ),
-        OptionStyle::Put => (
-            d_sub(
-                strike_pv,
-                spot_pv,
-                "pricing::black_scholes::band::put_lower",
-            )?,
-            strike_pv,
-        ),
-    };
-    Ok((band.0.max(Decimal::ZERO), band.1))
+    Ok((spot_pv, strike_pv))
 }
 
 /// Calculates the price of a European option.
