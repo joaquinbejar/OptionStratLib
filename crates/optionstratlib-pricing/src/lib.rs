@@ -1,3 +1,4 @@
+#![allow(rustdoc::redundant_explicit_links)]
 #![deny(missing_docs, rustdoc::broken_intra_doc_links)]
 // Per rules/global_rules.md §Error Handling, unchecked `[]` / slicing is
 // banned in production code.
