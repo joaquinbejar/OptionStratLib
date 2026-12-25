@@ -304,7 +304,7 @@ serde_json = "1.0"
 csv = { version = "1.4"}
 serde = { version = "1.0", features = ["derive"] }
 rayon = { version = "1.12" }
-itertools = "0.15"
+itertools = "0.16"
 zip = "9.4"
 lazy_static = "1.5"
 uuid = { version = "1.29", features = ["v4", "serde"] }
