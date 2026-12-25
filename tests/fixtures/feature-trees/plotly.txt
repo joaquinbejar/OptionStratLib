@@ -76,6 +76,7 @@ is-terminal -> windows-sys
 itertools -> either
 js-sys -> cfg-if
 js-sys -> futures-util
+js-sys -> tokio
 js-sys -> wasm-bindgen
 libredox -> libc
 matrixmultiply -> autocfg
@@ -332,7 +333,6 @@ wasm-bindgen -> rustversion
 wasm-bindgen -> wasm-bindgen-macro
 wasm-bindgen -> wasm-bindgen-shared
 wasm-bindgen-futures -> js-sys
-wasm-bindgen-futures -> tokio
 wasm-bindgen-futures -> wasm-bindgen
 wasm-bindgen-macro -> quote
 wasm-bindgen-macro -> wasm-bindgen-macro-support

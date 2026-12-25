@@ -2136,7 +2136,7 @@ mod tests_position_max_loss_profit {
             None,
             None,
         );
-        assert_relative_eq!(position.max_loss().unwrap(), Positive::MAX);
+        assert_eq!(position.max_loss().unwrap(), Positive::MAX);
         assert_relative_eq!(
             position.max_profit().unwrap().to_f64(),
             3.0,
@@ -2163,7 +2163,7 @@ mod tests_position_max_loss_profit {
             None,
             None,
         );
-        assert_relative_eq!(position.max_loss().unwrap(), Positive::MAX);
+        assert_eq!(position.max_loss().unwrap(), Positive::MAX);
         assert_relative_eq!(
             position.max_profit().unwrap().to_f64(),
             30.0,
@@ -2191,7 +2191,7 @@ mod tests_position_max_loss_profit {
             None,
         );
         assert_relative_eq!(position.max_loss().unwrap().to_f64(), 7.0, epsilon = 0.001);
-        assert_relative_eq!(position.max_profit().unwrap(), Positive::MAX);
+        assert_eq!(position.max_profit().unwrap(), Positive::MAX);
     }
 
     #[test]
@@ -2214,7 +2214,7 @@ mod tests_position_max_loss_profit {
             None,
         );
         assert_relative_eq!(position.max_loss().unwrap().to_f64(), 70.0, epsilon = 0.001);
-        assert_relative_eq!(position.max_profit().unwrap(), Positive::MAX);
+        assert_eq!(position.max_profit().unwrap(), Positive::MAX);
     }
 
     #[test]
@@ -2236,7 +2236,7 @@ mod tests_position_max_loss_profit {
             None,
             None,
         );
-        assert_relative_eq!(position.max_loss().unwrap(), Positive::MAX);
+        assert_eq!(position.max_loss().unwrap(), Positive::MAX);
         assert_relative_eq!(
             position.max_profit().unwrap().to_f64(),
             3.0,
@@ -2263,7 +2263,7 @@ mod tests_position_max_loss_profit {
             None,
             None,
         );
-        assert_relative_eq!(position.max_loss().unwrap(), Positive::MAX);
+        assert_eq!(position.max_loss().unwrap(), Positive::MAX);
         assert_relative_eq!(
             position.max_profit().unwrap().to_f64(),
             30.0,
