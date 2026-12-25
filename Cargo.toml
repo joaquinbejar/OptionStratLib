@@ -308,7 +308,7 @@ itertools = "0.15"
 zip = "9.4"
 lazy_static = "1.5"
 uuid = { version = "1.29", features = ["v4", "serde"] }
-approx = "0.5"
+approx = "0.7"
 rand_distr = "0.6"
 # Defaults off: nothing here uses its CSV support, and it would pull `csv`
 # into every consumer. Packages that want `win_crlf` ask for it.
