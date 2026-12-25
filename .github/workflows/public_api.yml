@@ -54,7 +54,7 @@ jobs:
       # key on Cargo.lock alone could restore a cargo-public-api built for a
       # different pin. The restore-keys fall back only within the same pins.
       - name: Cache Rust dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin/
