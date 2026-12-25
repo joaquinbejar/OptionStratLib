@@ -291,7 +291,7 @@ plotters = { version = "0.3", default-features = false, features = [
     "svg_backend",
 ] }
 plotters-backend = "0.3"
-skrifa = { version = "0.49", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 ab_glyph_rasterizer = "0.1"
 # No `clock` here: `optionstratlib-core/clock` turns it on, so a build without
 # that feature cannot name `Utc::now` (#944).
@@ -304,11 +304,11 @@ serde_json = "1.0"
 csv = { version = "1.4"}
 serde = { version = "1.0", features = ["derive"] }
 rayon = { version = "1.12" }
-itertools = "0.15"
+itertools = "0.16"
 zip = "9.4"
 lazy_static = "1.5"
 uuid = { version = "1.29", features = ["v4", "serde"] }
-approx = "0.5"
+approx = "0.7"
 rand_distr = "0.6"
 # Defaults off: nothing here uses its CSV support, and it would pull `csv`
 # into every consumer. Packages that want `win_crlf` ask for it.

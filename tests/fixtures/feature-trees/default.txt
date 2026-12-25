@@ -96,6 +96,7 @@ jobserver -> getrandom
 jobserver -> libc
 js-sys -> cfg-if
 js-sys -> futures-util
+js-sys -> tokio
 js-sys -> wasm-bindgen
 libredox -> libc
 lzma-rust2 -> sha2
@@ -338,6 +339,7 @@ time -> js-sys
 time -> num-conv
 time -> powerfmt
 time -> time-core
+tokio -> pin-project-lite
 tracing -> pin-project-lite
 tracing -> tracing-attributes
 tracing -> tracing-core
@@ -543,6 +545,7 @@ thiserror [default,std]
 thiserror-impl []
 time [alloc,std,wasm-bindgen]
 time-core []
+tokio [rt,time]
 tracing [attributes,default,std,tracing-attributes]
 tracing-attributes []
 tracing-core [std]
