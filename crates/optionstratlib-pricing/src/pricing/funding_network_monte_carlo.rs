@@ -10,10 +10,10 @@
 //! chains started at `i`.
 //!
 //! Both the maturity and the underlying at the maturity are sampled from
-//! their exact laws under the models of [`LevyModel`], so the estimator has
+//! their exact laws under the models of `LevyModel`, so the estimator has
 //! no discretisation bias: its only error is the standard error it reports.
 //! It shares no code path with the Fourier inversion of
-//! [`funding_network_prices`].
+//! `funding_network_prices`.
 //!
 //! # Discrete Funding
 //!
