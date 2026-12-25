@@ -38,7 +38,7 @@ jobs:
       matrix:
         surface: [none, default, plotly, static_export, async, all]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The comparison needs the pull request's base commit.
           fetch-depth: 0
