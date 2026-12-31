@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `WalkType::Garch` and `WalkType::Telegraph` in `optionstratlib-simulation` now apply the
+  Itô correction `-0.5 * σ_t² * dt` in `garch_path` and `telegraph_path` (#1015), restoring
+  `E[S_T] = S_0 * exp(drift * T)` and exact martingale behavior when `drift = 0`.
+  - **Migration note:** Seeded GARCH and Telegraph price paths change; their simulated
+    volatility paths (`WalkPath::vols`) and RNG draw streams are unchanged.
 - `WalkType::Heston` in `optionstratlib-simulation` now uses the adapted start-of-step
   variance `v_t` and applies the Itô correction `-0.5 * v_t * dt` in `heston_path` (#1014),
   removing the anticipatory `avg_variance` diffusion bias and restoring

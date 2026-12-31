@@ -126,9 +126,14 @@ where
                     "simulation::garch::eps",
                 )?; // εₜ
 
-                // 3) drift  (use μ dt, or μ dt − ½σ² dt if μ is arithmetic)
+                // 3) Itô-adjusted drift `(μ - ½σ_t²) * dt` plus shock `ε_t`
+                let half_var = d_mul(HALF, var.to_dec(), "simulation::garch::ito")?;
                 let ret = d_add(
-                    d_mul(drift, dt.to_dec(), "simulation::garch::ret")?,
+                    d_mul(
+                        d_sub(drift, half_var, "simulation::garch::ito")?,
+                        dt.to_dec(),
+                        "simulation::garch::ret",
+                    )?,
                     eps,
                     "simulation::garch::ret",
                 )?;
@@ -508,7 +513,17 @@ where
                     z,
                     "simulation::telegraph::diffusion",
                 )?;
-                let drift_term = d_mul(drift, dt.to_dec(), "simulation::telegraph::drift")?;
+                let current_var = d_mul(
+                    current_vol.to_dec(),
+                    current_vol.to_dec(),
+                    "simulation::telegraph::ito",
+                )?;
+                let half_var = d_mul(HALF, current_var, "simulation::telegraph::ito")?;
+                let drift_term = d_mul(
+                    d_sub(drift, half_var, "simulation::telegraph::ito")?,
+                    dt.to_dec(),
+                    "simulation::telegraph::drift",
+                )?;
 
                 // Update price using geometric Brownian motion with regime-dependent volatility
                 let price_change = d_add(drift_term, diffusion, "simulation::telegraph::price")?;
@@ -2253,6 +2268,155 @@ mod tests_walk_type_able {
             (h_var - g_var).abs() <= 5.0 * se_var_diff,
             "Heston (xi=0) log-return var {h_var} differs from GBM {g_var} (5 SE = {})",
             5.0 * se_var_diff
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_garch_sample_mean_matches_expected_return_and_draw_order() -> Result<(), SimulationError>
+    {
+        use rayon::prelude::*;
+
+        // 20_000 paths with σ0 = 0.25, alpha = 0.1, beta = 0.8, T = 1.0 (20 steps of dt = 0.05):
+        // SE(S_1 / S_0) ≈ 0.0018 -> 5 SE ≈ 0.009, whereas omitting `-0.5 * var * dt`
+        // biases E[S_1] by > +2% (> 11 SE).
+        const PATHS: usize = 20_000;
+        const STEPS: usize = 20;
+        let dt = Positive::new_decimal(dec!(0.05))?;
+        let s0 = 100.0_f64;
+        let t = 1.0_f64;
+
+        for (case_idx, drift_dec) in [Decimal::ZERO, dec!(0.07)].into_iter().enumerate() {
+            let mu = decimal_to_f64(drift_dec)?;
+            let walk_type = WalkType::Garch {
+                dt,
+                drift: drift_dec,
+                volatility: Positive::new_decimal(dec!(0.25))?,
+                alpha: Positive::new_decimal(dec!(0.10))?,
+                beta: Positive::new_decimal(dec!(0.80))?,
+            };
+            let terminals: Vec<f64> = (0..PATHS)
+                .into_par_iter()
+                .map(|i| {
+                    let seed = 10_150_000_u64 + (case_idx as u64) * 1_000_000 + i as u64;
+                    let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                    params.seed = Some(seed);
+                    let path = TestWalker {}.garch(&params)?;
+                    let last = path
+                        .last()
+                        .copied()
+                        .ok_or_else(|| SimulationError::walk_error("empty garch path"))?;
+                    Ok::<f64, SimulationError>(decimal_to_f64(last.to_dec())?)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let n = terminals.len() as f64;
+            let mean_s = terminals.iter().sum::<f64>() / n;
+            let var_s = terminals.iter().map(|&s| (s - mean_s).powi(2)).sum::<f64>() / (n - 1.0);
+            let se_s = (var_s / n).sqrt();
+            let expected_s = s0 * (mu * t).exp();
+            assert!(
+                (mean_s - expected_s).abs() <= 5.0 * se_s,
+                "GARCH drift={drift_dec}: sample mean {mean_s} differs from S0*exp(mu*T)={expected_s} by more than 5 SE ({se_s})"
+            );
+        }
+
+        // Verify exact draw count and order: 1 standard normal draw per step.
+        let wt = WalkType::Garch {
+            dt: Positive::new_decimal(dec!(0.004))?,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+            alpha: Positive::new_decimal(dec!(0.10))?,
+            beta: Positive::new_decimal(dec!(0.80))?,
+        };
+        let mut params = create_test_params(16, 1.0, 100.0, wt);
+        params.seed = Some(1015);
+        let mut rng_kernel = deterministic_rng(1015);
+        let mut rng_ref = deterministic_rng(1015);
+        let _ = garch_path(&params, &mut rng_kernel)?;
+        for _ in 1..params.size {
+            let _ = decimal_normal_sample_with(&mut rng_ref);
+        }
+        assert_eq!(
+            decimal_normal_sample_with(&mut rng_kernel),
+            decimal_normal_sample_with(&mut rng_ref)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_telegraph_sample_mean_matches_expected_return_and_draw_order()
+    -> Result<(), SimulationError> {
+        use rayon::prelude::*;
+
+        // Distinct up/down volatility multipliers (1.5x and 0.5x on base 0.25)
+        // with frequent regime switching (lambda_up = 4, lambda_down = 3).
+        const PATHS: usize = 20_000;
+        const STEPS: usize = 20;
+        let dt = Positive::new_decimal(dec!(0.05))?;
+        let s0 = 100.0_f64;
+        let t = 1.0_f64;
+
+        for (case_idx, drift_dec) in [Decimal::ZERO, dec!(0.07)].into_iter().enumerate() {
+            let mu = decimal_to_f64(drift_dec)?;
+            let walk_type = WalkType::Telegraph {
+                dt,
+                drift: drift_dec,
+                volatility: Positive::new_decimal(dec!(0.25))?,
+                lambda_up: Positive::new_decimal(dec!(4.0))?,
+                lambda_down: Positive::new_decimal(dec!(3.0))?,
+                vol_multiplier_up: Some(Positive::new_decimal(dec!(1.5))?),
+                vol_multiplier_down: Some(Positive::new_decimal(dec!(0.5))?),
+            };
+            let terminals: Vec<f64> = (0..PATHS)
+                .into_par_iter()
+                .map(|i| {
+                    let seed = 10_155_000_u64 + (case_idx as u64) * 1_000_000 + i as u64;
+                    let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                    params.seed = Some(seed);
+                    let path = TestWalker {}.telegraph(&params)?;
+                    let last = path
+                        .last()
+                        .copied()
+                        .ok_or_else(|| SimulationError::walk_error("empty telegraph path"))?;
+                    Ok::<f64, SimulationError>(decimal_to_f64(last.to_dec())?)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let n = terminals.len() as f64;
+            let mean_s = terminals.iter().sum::<f64>() / n;
+            let var_s = terminals.iter().map(|&s| (s - mean_s).powi(2)).sum::<f64>() / (n - 1.0);
+            let se_s = (var_s / n).sqrt();
+            let expected_s = s0 * (mu * t).exp();
+            assert!(
+                (mean_s - expected_s).abs() <= 5.0 * se_s,
+                "Telegraph drift={drift_dec}: sample mean {mean_s} differs from S0*exp(mu*T)={expected_s} by more than 5 SE ({se_s})"
+            );
+        }
+
+        // Verify exact draw count and order: 1 initial normal + per step (1 uniform, 1 normal).
+        let wt = WalkType::Telegraph {
+            dt: Positive::new_decimal(dec!(0.004))?,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+            lambda_up: Positive::new_decimal(dec!(250))?,
+            lambda_down: Positive::new_decimal(dec!(250))?,
+            vol_multiplier_up: Some(Positive::new_decimal(dec!(1.5))?),
+            vol_multiplier_down: Some(Positive::new_decimal(dec!(0.5))?),
+        };
+        let mut params = create_test_params(16, 1.0, 100.0, wt);
+        params.seed = Some(1015);
+        let mut rng_kernel = deterministic_rng(1015);
+        let mut rng_ref = deterministic_rng(1015);
+        let _ = telegraph_path(&params, &mut rng_kernel)?;
+        let _ = decimal_normal_sample_with(&mut rng_ref);
+        for _ in 1..params.size {
+            let _ = decimal_uniform_sample_with(&mut rng_ref);
+            let _ = decimal_normal_sample_with(&mut rng_ref);
+        }
+        assert_eq!(
+            decimal_normal_sample_with(&mut rng_kernel),
+            decimal_normal_sample_with(&mut rng_ref)
         );
         Ok(())
     }
