@@ -145,7 +145,9 @@ where
 
             // --- initial conditional variance (annualised) ---
             let mut var = volatility.checked_mul(&volatility)?; // σ₀²
-            let mut prev_eps2 = Decimal::ZERO;
+            // Annualised squared shock of the previous step, `σ²·Z²`. It starts
+            // at its expected value, so the first step has variance σ₀².
+            let mut prev_shock2 = var.to_dec();
             // `1 - alpha - beta` is strictly positive by the stationarity
             // check above; the subtraction order is preserved so the
             // long-run variance is bit-identical to the previous form.
@@ -167,7 +169,7 @@ where
             for _ in 1..params.size {
                 // 1) update variance
                 var = omega
-                    .checked_add(&alpha.checked_mul_dec(prev_eps2)?)?
+                    .checked_add(&alpha.checked_mul_dec(prev_shock2)?)?
                     .checked_add(&beta.checked_mul(&var)?)?;
 
                 // 2) shock with the right scale σ√dt·Z
@@ -180,11 +182,8 @@ where
                     var.to_dec(),
                     "simulation::traits::garch_walk",
                 )?)?;
-                let eps = d_mul(
-                    d_mul(z, var_sqrt.to_dec(), "simulation::garch::eps")?,
-                    sqrt_dt_dec,
-                    "simulation::garch::eps",
-                )?; // εₜ
+                let shock = d_mul(z, var_sqrt.to_dec(), "simulation::garch::eps")?; // σₜ·Z
+                let eps = d_mul(shock, sqrt_dt_dec, "simulation::garch::eps")?; // εₜ
 
                 // 3) Itô-adjusted drift `(μ - ½σ_t²) * dt` plus shock `ε_t`
                 let half_var = d_mul(HALF, var.to_dec(), "simulation::garch::ito")?;
@@ -207,8 +206,9 @@ where
                 path.push(Positive::new_decimal(price).unwrap_or(Positive::ZERO));
                 vols.push(var_sqrt);
 
-                // 5) store ε² (`powu(2)` is exactly `eps * eps`)
-                prev_eps2 = d_mul(eps, eps, "simulation::garch::eps_squared")?; // εₜ²
+                // 5) store the annualised squared shock, `εₜ²/dt`: `var` is
+                // annualised, and `εₜ²` is the variance of one step.
+                prev_shock2 = d_mul(shock, shock, "simulation::garch::shock_squared")?;
             }
             Ok(WalkPath {
                 prices: path,
@@ -1333,6 +1333,11 @@ where
 
     /// GARCH(1,1) walk that also exposes the simulated conditional-volatility
     /// path.
+    ///
+    /// The annualized variance follows
+    /// `var_{t+1} = (1 - α - β)·σ² + α·var_t·Z_t² + β·var_t`, where `σ` is the
+    /// `volatility` parameter: the first step has variance `σ²`, and `σ²` is
+    /// also the expected variance of every later step, for any `dt`.
     ///
     /// Same dynamics as [`WalkTypeAble::garch`]; `vols[i]` is the ANNUALIZED
     /// conditional volatility `sqrt(var_t)` that generated `prices[i]`
@@ -2706,6 +2711,77 @@ mod tests_walk_type_able {
             "Heston (xi=0) log-return var {h_var} differs from GBM {g_var} (5 SE = {})",
             5.0 * se_var_diff
         );
+        Ok(())
+    }
+
+    /// `volatility` is both the starting and the long-run level, so the
+    /// expected conditional variance is `volatility²` at every step (#1025).
+    #[test]
+    fn test_garch_mean_variance_stays_at_the_configured_level() -> Result<(), SimulationError> {
+        use rayon::prelude::*;
+
+        // With alpha = 0.1 and beta = 0.8 the variance has a standard deviation
+        // of 0.34 σ², so 5 SE of 4_000 paths is 2.7% of σ². Feeding back the
+        // shock of one step in place of the annualized one halves the variance.
+        const PATHS: usize = 4_000;
+        const STEPS: usize = 60;
+        let sigma = 0.25_f64;
+        let walk_type = WalkType::Garch {
+            dt: Positive::new_decimal(dec!(0.004))?,
+            drift: Decimal::ZERO,
+            volatility: Positive::new_decimal(dec!(0.25))?,
+            alpha: Positive::new_decimal(dec!(0.10))?,
+            beta: Positive::new_decimal(dec!(0.80))?,
+        };
+        let samples: Vec<(f64, f64)> = (0..PATHS)
+            .into_par_iter()
+            .map(|i| {
+                let mut params = create_test_params(STEPS + 1, 1.0, 100.0, walk_type.clone());
+                params.seed = Some(10_250_000 + i as u64);
+                let path = garch_walk(&params)?;
+                let missing = || SimulationError::walk_error("short garch path");
+                let vols = path.vols.ok_or_else(missing)?;
+                let first = decimal_to_f64(vols.get(1).ok_or_else(missing)?.to_dec())?;
+                let last = decimal_to_f64(vols.last().ok_or_else(missing)?.to_dec())?;
+                Ok((first / sigma, (last / sigma).powi(2)))
+            })
+            .collect::<Result<_, SimulationError>>()?;
+
+        assert!(samples.iter().all(|(first, _)| (first - 1.0).abs() < 1e-12));
+        let n = PATHS as f64;
+        let mean = samples.iter().map(|(_, v)| v).sum::<f64>() / n;
+        let var = samples.iter().map(|(_, v)| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
+        let se = (var / n).sqrt();
+        assert!(
+            (mean - 1.0).abs() < 5.0 * se,
+            "GARCH mean variance is {mean} of the configured one, SE {se}"
+        );
+        Ok(())
+    }
+
+    /// The conditional volatility is annualized, so for the same draws it does
+    /// not depend on the length of the step (#1025).
+    #[test]
+    fn test_garch_volatility_path_does_not_depend_on_dt() -> Result<(), SimulationError> {
+        let vols = |dt: Decimal| -> Result<Option<Vec<Positive>>, SimulationError> {
+            let mut params = create_test_params(
+                50,
+                1.0,
+                100.0,
+                WalkType::Garch {
+                    dt: Positive::new_decimal(dt)?,
+                    drift: dec!(0.05),
+                    volatility: Positive::new_decimal(dec!(0.25))?,
+                    alpha: Positive::new_decimal(dec!(0.10))?,
+                    beta: Positive::new_decimal(dec!(0.80))?,
+                },
+            );
+            params.seed = Some(1_025);
+            Ok(garch_walk(&params)?.vols)
+        };
+        let daily = vols(dec!(0.004))?;
+        assert!(daily.is_some());
+        assert_eq!(daily, vols(dec!(0.08))?);
         Ok(())
     }
 

@@ -89,9 +89,9 @@ pub enum WalkType {
         /// The log-return step applies the Itô correction `(μ - 0.5 * σ_t²) * dt`,
         /// so `E[S_T] = S_0 * exp(μ * T)` and `drift = 0` is a martingale.
         drift: Decimal,
-        /// Initial volatility parameter (starting volatility level)
+        /// Annualized volatility: the level of the first step and the long-run level
         volatility: Positive,
-        /// GARCH alpha parameter (impact of past observations)
+        /// GARCH alpha parameter: weight of the previous squared shock, annualized
         alpha: Positive,
         /// GARCH beta parameter (persistence of volatility)
         beta: Positive,
