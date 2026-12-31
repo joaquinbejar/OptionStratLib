@@ -490,30 +490,30 @@ fn test_deterministic_jump_diffusion_seeded_path_matches_pinned() {
 
 #[test]
 fn test_deterministic_garch_seeded_path_matches_pinned() {
-    // Re-baselined price path by #1015: GARCH now applies the `-0.5 * σ_t² * dt`
-    // Itô correction so `drift` is the annualized arithmetic expected return.
-    // The conditional volatility path below is unchanged.
+    // Re-baselined by #1025: the variance recursion takes the annualized squared
+    // shock. These values come from the recursion evaluated outside the
+    // library, with 50 digits, on the draws recovered from the previous pins.
     assert_pinned(
         garch(),
         &[
             dec!(100),
-            dec!(100.096159705862300),
-            dec!(100.26216744811752978684507361),
-            dec!(100.56616061712468463867372165),
-            dec!(100.34024621608689572425179496),
-            dec!(99.67033135040559996258981654),
-            dec!(99.46968921666275425465068038),
-            dec!(99.67476112219145716397298139),
+            dec!(100.09986997897614535079),
+            dec!(100.27255550510415488097),
+            dec!(100.58845762971897982801),
+            dec!(100.35227089049615470334),
+            dec!(99.65634843110881468739),
+            dec!(99.4432356050732306624),
+            dec!(99.65708732065242745641),
         ],
         Some(&[
             dec!(0.2),
-            dec!(0.1897366596101027599199336126),
-            dec!(0.1811078943928072183653094155),
-            dec!(0.1738973472868076414066665264),
-            dec!(0.1679079030230773561055186269),
-            dec!(0.1629571218312768785693045702),
-            dec!(0.1588984116286625383194788556),
-            dec!(0.155561668540681655548791907),
+            dec!(0.2),
+            dec!(0.18978746255586096632),
+            dec!(0.18132589442341665383),
+            dec!(0.17472822675483153655),
+            dec!(0.16905305115742903618),
+            dec!(0.1677022198886736086),
+            dec!(0.1631861002371359638),
         ]),
     );
 }

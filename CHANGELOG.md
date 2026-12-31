@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `WalkType::Garch` in `optionstratlib-simulation` now feeds the annualized squared shock,
+  `σ_t² * Z_t²`, into its annualized variance (#1025):
+  `σ²_{t+1} = (1 - α - β) * σ² + α * σ_t² * Z_t² + β * σ_t²`, with `σ` the `volatility`
+  parameter. It used the squared shock of one step, `dt` times smaller, so the volatility
+  decayed below the configured level (about 29% lower with `alpha = 0.1`, `beta = 0.8` and
+  daily steps) and hardly reacted to shocks. Now `σ²` is the variance of the first step and
+  the expected variance of every later one, for any `dt`.
+  - **Migration note:** Every seeded and unseeded GARCH path moves, prices and volatilities
+    (`WalkPath::vols`), and the paths are more volatile. The expected price and the RNG draw
+    stream are unchanged. Callers that raised `volatility` to compensate must pass the level
+    they want.
+
 ## [0.24.7] - 2026-12-31
 
 Six crates are released: `optionstratlib-pricing` (at 0.24.5), `optionstratlib-simulation` (at
