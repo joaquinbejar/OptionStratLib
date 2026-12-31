@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.7] - 2026-12-31
+
+Six crates are released: `optionstratlib-pricing` (at 0.24.5), `optionstratlib-simulation` (at
+0.24.3), `optionstratlib-visualization` (at 0.24.2), `optionstratlib-math` and
+`optionstratlib-strategies` (at 0.24.1) and `optionstratlib` (at 0.24.7). The other four stay
+at 0.24.0 (`docs/versioning-policy.md`). Every API change is an addition, but **the simulated
+prices of five walks change**: read the migration notes under *Fixed*, above all the new units
+of `jump_mean` and `jump_volatility` in `WalkType::JumpDiffusion`.
+
 ### Added
 
 - Two functions in `volatility` use Peter Jäckel's *Let's Be Rational* to recover annualized
@@ -14,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per long unit and a spot option contract. `black_forward_implied_volatility_jaeckel` takes an
   undiscounted premium, forward, strike, maturity in years and option style. The solver is a
   Rust port of Jäckel's reference implementation, with no new dependency (#1019, based on #997).
+
+### Changed
+
+- Dependencies (#1010): `itertools` 0.16 in `optionstratlib-math` and `optionstratlib-strategies`,
+  and `skrifa` 0.50 in `optionstratlib-visualization`. Neither is part of a public API.
 
 ### Fixed
 
