@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Two functions in `volatility` use Peter Jäckel's *Let's Be Rational* to recover annualized
+  volatility for European calls and puts. `implied_volatility_jaeckel` takes an observed premium
+  per long unit and a spot option contract. `black_forward_implied_volatility_jaeckel` takes an
+  undiscounted premium, forward, strike, maturity in years and option style. The solver is a
+  Rust port of Jäckel's reference implementation, with no new dependency (#1019, based on #997).
+
 ### Fixed
 
 - `WalkType::JumpDiffusion` in `optionstratlib-simulation` now implements Merton's (1976)

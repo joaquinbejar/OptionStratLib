@@ -16,6 +16,46 @@ engine, strategy, plotting, I/O or async runtime.
 Prices, premia and Greeks cross the public boundary as `rust_decimal::Decimal`
 or `Positive`; `f64` stays inside the numerical kernels.
 
+For European calls and puts, `volatility::implied_volatility_jaeckel` applies
+Peter Jäckel's *Let's Be Rational* to the observed premium of one long unit,
+using the spot contract's rate and dividend yield.
+`volatility::black_forward_implied_volatility_jaeckel` takes an undiscounted
+forward premium and time to expiry in years. Both return annualized volatility
+as a fraction (`0.25` means 25%). The solver is a Rust port of Jäckel's reference
+implementation, in `volatility/jaeckel`, with no extra dependency.
+
+## European IV accuracy and timing
+
+The `jaeckel_iv` integration test checks all six public entry points against 672
+independently priced European calls and puts. It also checks the 50-strike
+benchmark chain, a deep-in-the-money call and put and a 600% IV. A premium only
+`1e-16` above intrinsic value is checked on the entry points that can resolve it.
+
+| Public entry point | One call at spot ATM | 50 strikes, sequential |
+| --- | ---: | ---: |
+| `OptionPricing::calculate_implied_volatility` (Newton) | 23.25 µs | 2.757 ms |
+| `implied_volatility` (Newton) | 21.35 µs | 2.730 ms |
+| `calculate_iv` (zero-rate Newton wrapper) | 18.78 µs | 2.364 ms |
+| `implied_volatility_jaeckel` (spot) | 1.280 µs | 66.61 µs |
+| `black_forward_implied_volatility` (bisection) | 2.053 µs | 107.00 µs |
+| `black_forward_implied_volatility_jaeckel` (forward) | 0.385 µs | 21.69 µs |
+
+The fixture has spot 100, 30 days to expiry, a 5% rate, zero dividends and 25%
+volatility. The single call has strike 100. The chain covers strikes 80 through
+129. Forward quotes are prepared before timing. `calculate_iv` receives the
+undiscounted premium and the forward as its zero-rate underlying.
+
+These are Criterion 0.8.2 point estimates from 40 samples on an Apple M4 Max
+in ordinary use, using rustc 1.100.1, the optimized bench profile, default
+pricing features and `-C target-cpu=native`. To reproduce the checks from the
+workspace root, run
+
+```sh
+cargo test -p optionstratlib-pricing --test jaeckel_iv
+cargo bench -p optionstratlib-pricing --bench volatility -- \
+  'volatility/implied/.*(/atm|_chain/50)$' --sample-size 40 --warm-up-time 2 --measurement-time 5
+```
+
 ## Place in the workspace
 
 - **Depends on** `optionstratlib-core` and `optionstratlib-math`.

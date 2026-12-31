@@ -5,7 +5,11 @@
 //! out of the money, and the historical, EWMA, GARCH and Heston estimators
 //! over scaled return series.
 //!
-//! Run with `cargo bench -p optionstratlib-pricing --bench volatility`.
+//! The IV cases use the same European calls for every solver. Spot prices,
+//! forwards and undiscounted premiums are prepared before timing. Each entry
+//! point must recover 25% IV on every quote before Criterion measures it.
+//! Run the ATM and 50-strike cases with
+//! `cargo bench -p optionstratlib-pricing --bench volatility -- 'volatility/implied/.*(/atm|_chain/50)$'`.
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
@@ -14,19 +18,22 @@ use optionstratlib_core::model::{
 };
 use optionstratlib_core::pos_or_panic;
 use optionstratlib_core::utils::{DETERMINISTIC_RNG_DEFAULT_SEED, TimeFrame, deterministic_rng};
-use optionstratlib_pricing::pricing::{OptionPricing, black_scholes};
-use optionstratlib_pricing::volatility::{
-    adjust_volatility, calculate_iv, constant_volatility, ewma_volatility, garch_volatility,
-    historical_volatility, implied_volatility, simulate_heston_volatility,
-    uncertain_volatility_bounds,
+use optionstratlib_pricing::pricing::{
+    OptionPricing, black_forward_implied_volatility, black_scholes,
 };
-use rust_decimal::Decimal;
+use optionstratlib_pricing::volatility::{
+    adjust_volatility, black_forward_implied_volatility_jaeckel, calculate_iv, constant_volatility,
+    ewma_volatility, garch_volatility, historical_volatility, implied_volatility,
+    implied_volatility_jaeckel, simulate_heston_volatility, uncertain_volatility_bounds,
+};
+use rust_decimal::{Decimal, MathematicalOps};
 use rust_decimal_macros::dec;
 use std::fmt::Debug;
 use std::hint::black_box;
 
 /// Return-series lengths: a quarter, a year and four years of daily returns.
 const SERIES_LENGTHS: [usize; 3] = [63, 252, 1_008];
+const FIXTURE_IV: Decimal = dec!(0.25);
 
 /// Checks that `f` succeeds on the fixture, then measures it.
 ///
@@ -51,8 +58,8 @@ fn call_at(strike: f64) -> Options {
         Side::Long,
         "BENCH".to_string(),
         pos_or_panic!(strike),
-        ExpirationDate::Days(pos_or_panic!(30.0)),
-        pos_or_panic!(0.25),
+        ExpirationDate::Days(Positive::THIRTY),
+        Positive::new_decimal(FIXTURE_IV).expect("positive fixture volatility"),
         Positive::ONE,
         Positive::HUNDRED,
         dec!(0.05),
@@ -69,49 +76,131 @@ fn returns(len: usize) -> Vec<Decimal> {
         .collect()
 }
 
+struct IvQuote {
+    option: Options,
+    premium: Positive,
+    forward: Positive,
+    undiscounted: Positive,
+    maturity: Positive,
+}
+
+impl IvQuote {
+    fn at(strike: i32) -> Self {
+        let mut option = call_at(f64::from(strike));
+        let price = black_scholes(&option).expect("the fixture prices");
+        let maturity = option.time_to_expiration().expect("fixed 30-day expiry");
+        let t = maturity.to_dec();
+        let carry = option.risk_free_rate - option.dividend_yield.to_dec();
+        let forward = option.underlying_price.to_dec() * (carry * t).exp();
+        let undiscounted = price * (option.risk_free_rate * t).exp();
+        option.implied_volatility = pos_or_panic!(0.20);
+        Self {
+            option,
+            premium: Positive::new_decimal(price).expect("positive spot premium"),
+            forward: Positive::new_decimal(forward).expect("positive forward"),
+            undiscounted: Positive::new_decimal(undiscounted).expect("positive forward premium"),
+            maturity,
+        }
+    }
+}
+
+fn bench_iv<E: Debug>(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    quotes: &mut [IvQuote],
+    solve: impl Fn(&mut IvQuote) -> Result<Positive, E>,
+) {
+    for q in &mut *quotes {
+        let iv = solve(q).expect("the benchmark quote has a finite IV");
+        assert!(
+            (iv.to_dec() - FIXTURE_IV).abs() <= dec!(1e-8),
+            "{name} recovered {iv} for strike {}, expected {FIXTURE_IV}",
+            q.option.strike_price
+        );
+    }
+    group.bench_function(name, |b| {
+        b.iter(|| {
+            for q in &mut *quotes {
+                black_box(solve(black_box(q)).expect("validated IV quote"));
+            }
+        });
+    });
+}
+
 fn bench_implied_volatility(c: &mut Criterion) {
     let mut group = c.benchmark_group("volatility/implied");
-    for (label, strike) in [("atm", 100.0), ("otm", 110.0), ("deep_otm", 130.0)] {
-        let option = call_at(strike);
-        let price = black_scholes(&option).expect("the fixture prices");
-        let market = Positive::new_decimal(price).expect("a call price is non-negative");
-
-        bench_ok(
+    for (suffix, strikes) in [
+        ("/atm", 100..101),
+        ("/otm", 110..111),
+        ("/deep_otm", 130..131),
+        ("_chain/50", 80..130),
+    ] {
+        let mut quotes: Vec<_> = strikes.map(IvQuote::at).collect();
+        group.throughput(Throughput::Elements(quotes.len() as u64));
+        bench_iv(
             &mut group,
-            &format!("calculate_implied_volatility/{label}"),
-            || black_box(&option).calculate_implied_volatility(black_box(price)),
+            &format!("calculate_implied_volatility{suffix}"),
+            &mut quotes,
+            |q| q.option.calculate_implied_volatility(q.premium.to_dec()),
         );
-        let mut solver_option = option.clone();
-        bench_ok(&mut group, &format!("implied_volatility/{label}"), || {
-            implied_volatility(black_box(market), &mut solver_option, 100)
-        });
-        bench_ok(&mut group, &format!("calculate_iv/{label}"), || {
-            calculate_iv(
-                black_box(market),
-                pos_or_panic!(strike),
-                OptionStyle::Call,
-                Positive::HUNDRED,
-                pos_or_panic!(30.0),
-                "BENCH".to_string(),
-            )
-        });
+        bench_iv(
+            &mut group,
+            &format!("implied_volatility{suffix}"),
+            &mut quotes,
+            |q| implied_volatility(q.premium, &mut q.option, 100),
+        );
+        // The convenience API fixes both rates at zero. The undiscounted premium
+        // and forward as underlying describe the same option in that convention.
+        bench_iv(
+            &mut group,
+            &format!("calculate_iv{suffix}"),
+            &mut quotes,
+            |q| {
+                calculate_iv(
+                    q.undiscounted,
+                    q.option.strike_price,
+                    q.option.option_style,
+                    q.forward,
+                    Positive::THIRTY,
+                    q.option.underlying_symbol.clone(),
+                )
+            },
+        );
+        bench_iv(
+            &mut group,
+            &format!("implied_volatility_jaeckel{suffix}"),
+            &mut quotes,
+            |q| implied_volatility_jaeckel(q.premium, &q.option),
+        );
+        bench_iv(
+            &mut group,
+            &format!("black_forward_implied_volatility{suffix}"),
+            &mut quotes,
+            |q| {
+                black_forward_implied_volatility(
+                    q.undiscounted,
+                    q.forward,
+                    q.option.strike_price,
+                    q.maturity,
+                    q.option.option_style,
+                )
+            },
+        );
+        bench_iv(
+            &mut group,
+            &format!("black_forward_implied_volatility_jaeckel{suffix}"),
+            &mut quotes,
+            |q| {
+                black_forward_implied_volatility_jaeckel(
+                    q.undiscounted,
+                    q.forward,
+                    q.option.strike_price,
+                    q.maturity,
+                    q.option.option_style,
+                )
+            },
+        );
     }
-
-    // Solving the smile of a 50-strike chain, one solve per strike.
-    let chain: Vec<(Options, Decimal)> = (0..50)
-        .map(|i| {
-            let option = call_at(80.0 + f64::from(i));
-            let price = black_scholes(&option).expect("the fixture prices");
-            (option, price)
-        })
-        .collect();
-    group.throughput(Throughput::Elements(chain.len() as u64));
-    bench_ok(&mut group, "calculate_implied_volatility_chain/50", || {
-        chain
-            .iter()
-            .map(|(o, p)| black_box(o).calculate_implied_volatility(black_box(*p)))
-            .collect::<Result<Vec<_>, _>>()
-    });
     group.finish();
 }
 
