@@ -280,7 +280,7 @@ pub(super) fn erfcx(x: f64) -> f64 {
 
 /// Standard normal distribution function, accurate in relative terms in the
 /// lower tail.
-pub(in crate::volatility) fn norm_cdf(z: f64) -> f64 {
+pub(super) fn norm_cdf(z: f64) -> f64 {
     let y = -z * FRAC_1_SQRT_2;
     if y <= CODY_THRESHOLD {
         return 0.5 * erfc(y);
@@ -312,7 +312,7 @@ fn central_quantile(u: f64) -> f64 {
 }
 
 /// Standard normal quantile of a probability in `(0, 1)`.
-pub(in crate::volatility) fn inverse_norm_cdf(p: f64) -> f64 {
+pub(super) fn inverse_norm_cdf(p: f64) -> f64 {
     let u = p - 0.5;
     if u.abs() < QUANTILE_MID_LIMIT {
         central_quantile(u)

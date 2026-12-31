@@ -22,7 +22,7 @@ using the spot contract's rate and dividend yield.
 `volatility::black_forward_implied_volatility_jaeckel` takes an undiscounted
 forward premium and time to expiry in years. Both return annualized volatility
 as a fraction (`0.25` means 25%). The solver is a Rust port of Jäckel's reference
-implementation, in `volatility/lets_be_rational`, with no extra dependency.
+implementation, in `volatility/jaeckel`, with no extra dependency.
 
 ## European IV accuracy and timing
 

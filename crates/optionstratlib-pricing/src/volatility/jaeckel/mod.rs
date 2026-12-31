@@ -1,11 +1,17 @@
 //! European Black implied volatility using Peter Jäckel's *Let's Be Rational*.
 
+mod black;
+mod rational_cubic;
+mod solver;
+mod special;
+
 use crate::error::VolatilityError;
 use crate::pricing::black_scholes_model::discounted_european_legs;
-use crate::volatility::lets_be_rational::{inverse_norm_cdf, norm_cdf, total_volatility};
 use optionstratlib_core::model::decimal::{d_sub, decimal_to_f64, finite_decimal};
 use optionstratlib_core::model::{OptionStyle, OptionType, Options, Positive};
 use rust_decimal::Decimal;
+use solver::total_volatility;
+use special::{inverse_norm_cdf, norm_cdf};
 
 /// Relative error of the upper gap up to which Jäckel's estimate is kept: the
 /// rounding of the two normal tails and their sum stays below it.

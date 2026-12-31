@@ -18,15 +18,13 @@
 // including without limitation any implied warranties of condition, uninterrupted use,
 // merchantability, fitness for a particular purpose, or non-infringement.
 
-mod black;
-mod rational_cubic;
-mod special;
-
-pub(super) use special::{inverse_norm_cdf, norm_cdf};
-
-use black::{SQRT_PI_OVER_TWO, SQRT_TWO_PI, inverse_vega, ln_vega, price, price_over_vega, vega};
-use rational_cubic::Segment;
-use special::{erfc, erfcx, exp, ln, quantile_above_median, rational, sqrt};
+use super::black::{
+    SQRT_PI_OVER_TWO, SQRT_TWO_PI, inverse_vega, ln_vega, price, price_over_vega, vega,
+};
+use super::rational_cubic::Segment;
+use super::special::{
+    erfc, erfcx, exp, inverse_norm_cdf, ln, quantile_above_median, rational, sqrt,
+};
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_2_SQRT_PI, PI, SQRT_2};
 
 /// Householder steps after the initial guess; two reach `f64` precision.
