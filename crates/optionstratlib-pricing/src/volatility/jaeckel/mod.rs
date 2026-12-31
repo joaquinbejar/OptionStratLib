@@ -38,6 +38,29 @@ const GAP_TOLERANCE: f64 = 32.0 * f64::EPSILON;
 /// - [`VolatilityError::NumericalFailure`] when the volatility cannot be
 ///   resolved at the available precision.
 /// - Errors of the expiry conversion and of the discounting propagate.
+///
+/// # Examples
+///
+/// ```rust
+/// use optionstratlib_core::model::{
+///     ExpirationDate, OptionStyle, OptionType, Options, Positive, Side,
+/// };
+/// use optionstratlib_core::pos_or_panic;
+/// use optionstratlib_pricing::volatility::implied_volatility_jaeckel;
+/// use rust_decimal_macros::dec;
+///
+/// // One year at the money, 5% rate and no dividends.
+/// let option = Options::new(
+///     OptionType::European, Side::Long, "XYZ".to_string(), pos_or_panic!(100.0),
+///     ExpirationDate::Days(pos_or_panic!(365.0)),
+///     pos_or_panic!(0.5), // current volatility: not used by the inversion
+///     Positive::ONE, pos_or_panic!(100.0), dec!(0.05), OptionStyle::Call,
+///     Positive::ZERO, None,
+/// );
+/// let iv = implied_volatility_jaeckel(pos_or_panic!(10.450583572185565), &option)?;
+/// assert!((iv.to_dec() - dec!(0.2)).abs() < dec!(1e-12));
+/// # Ok::<(), optionstratlib_pricing::error::VolatilityError>(())
+/// ```
 pub fn implied_volatility_jaeckel(
     market_price: Positive,
     option: &Options,
