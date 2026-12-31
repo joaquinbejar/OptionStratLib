@@ -21,8 +21,62 @@ use std::ops::AddAssign;
 const HALF: Decimal = dec!(0.5);
 
 /// Upper bound on the per-step Poisson rate `λ * dt` accepted by
-/// `jump_diffusion_path`, keeping the per-jump normal draw loop bounded.
+/// `jump_diffusion_path`, keeping the Poisson sampler within a finite range.
 const MAX_POISSON_RATE: f64 = 1_000_000.0;
+
+/// Log-return chunk used by [`scale_positive_by_exp`] when `exp(log_return)`
+/// underflows `Decimal` to zero while `price * exp(log_return)` may still be
+/// representable. `exp(-30) ≈ 9.36e-14` keeps ~15 digits of precision in
+/// `Decimal` per step.
+const EXP_UNDERFLOW_CHUNK: Decimal = dec!(-30);
+
+/// Multiplies a `Positive` price by `exp(log_return)` without silently
+/// collapsing a representable positive price to zero when `exp(log_return)`
+/// alone underflows `Decimal`.
+///
+/// If `price` is already zero, returns `Positive::ZERO`. Otherwise, if the
+/// final product itself underflows `Decimal` to zero, returns a typed error.
+fn scale_positive_by_exp(
+    price: Positive,
+    log_return: Decimal,
+    context: &'static str,
+) -> Result<Positive, SimulationError> {
+    if price.is_zero() {
+        return Ok(Positive::ZERO);
+    }
+    let mult = d_exp_f64(log_return, context)?;
+    if !mult.is_zero() {
+        let next = price.checked_mul_dec(mult)?;
+        if !next.is_zero() {
+            return Ok(next);
+        }
+        return Err(SimulationError::walk_error(&format!(
+            "{context}: positive price underflowed Decimal representation"
+        )));
+    }
+    // `exp(log_return)` rounded to zero in `Decimal` (log_return < -64.5),
+    // but `price * exp(log_return)` may still fit in `Decimal` when `price`
+    // is large. Apply the exponent in `-30` chunks so each factor stays well
+    // inside `Decimal` precision.
+    let mut scaled = price;
+    let mut remaining = log_return;
+    while remaining < Decimal::ZERO {
+        let step = if remaining < EXP_UNDERFLOW_CHUNK {
+            EXP_UNDERFLOW_CHUNK
+        } else {
+            remaining
+        };
+        let factor = d_exp_f64(step, context)?;
+        scaled = scaled.checked_mul_dec(factor)?;
+        if scaled.is_zero() {
+            return Err(SimulationError::walk_error(&format!(
+                "{context}: positive price underflowed Decimal representation"
+            )));
+        }
+        remaining = d_sub(remaining, step, context)?;
+    }
+    Ok(scaled)
+}
 
 /// Runs a built-in walk kernel on the random stream `params.seed` selects.
 ///
@@ -778,8 +832,10 @@ where
 ///
 /// Each step draws the diffusion standard normal `Z`, then (when
 /// `intensity * dt > 0`) samples the jump count `N ~ Poisson(intensity * dt)`
-/// from `rng`, and finally draws `N` independent standard normals for the
-/// log-jump sizes `J_i ~ N(jump_mean, jump_volatility^2)`. When
+/// from `rng`. When `N > 0`, it draws a single standard normal `Z_J` to form
+/// the aggregate log-jump `N * jump_mean + sqrt(N) * jump_volatility * Z_J`,
+/// which has the exact distribution of the sum of `N` i.i.d.
+/// `N(jump_mean, jump_volatility^2)` jumps at `O(1)` cost. When
 /// `intensity == 0` or `dt == 0`, no Poisson or jump-size draws are made and
 /// the random stream matches [`geometric_brownian_path`].
 fn jump_diffusion_path<X, Y, R>(
@@ -889,17 +945,17 @@ where
                     let n_jumps = count_f64.to_u64().ok_or_else(|| {
                         SimulationError::non_finite("simulation::jump::poisson_count", count_f64)
                     })?;
-                    for _ in 0..n_jumps {
-                        let j = d_add(
-                            jump_mean,
-                            d_mul(
-                                decimal_normal_sample_with(rng),
-                                jump_volatility.to_dec(),
-                                "simulation::jump::size",
-                            )?,
+                    if n_jumps > 0 {
+                        let n_dec = Decimal::from(n_jumps);
+                        let sqrt_n = d_sqrt_f64(n_dec, "simulation::jump::sqrt_n")?;
+                        let z_j = decimal_normal_sample_with(rng);
+                        let mean_part = d_mul(n_dec, jump_mean, "simulation::jump::sum")?;
+                        let vol_part = d_mul(
+                            d_mul(z_j, jump_volatility.to_dec(), "simulation::jump::size")?,
+                            sqrt_n,
                             "simulation::jump::size",
                         )?;
-                        jump_sum = d_add(jump_sum, j, "simulation::jump::sum")?;
+                        jump_sum = d_add(mean_part, vol_part, "simulation::jump::sum")?;
                     }
                 }
 
@@ -908,7 +964,7 @@ where
                     jump_sum,
                     "simulation::jump::log_return",
                 )?;
-                price = price.checked_mul_dec(d_exp_f64(log_return, "simulation::jump::price")?)?;
+                price = scale_positive_by_exp(price, log_return, "simulation::jump::price")?;
                 values.push(price);
             }
 
@@ -2165,6 +2221,61 @@ mod tests_walk_type_able {
         assert!(matches!(
             TestWalker {}.jump_diffusion(&invalid_rate),
             Err(SimulationError::InvalidParameters { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn test_jump_diffusion_multiplier_underflow_scales_or_errors() -> Result<(), SimulationError> {
+        // Regression from PR #1020 review: with s0 = 1_000_000, size = 2,
+        // seed = 0, dt = intensity = 1, jump_mean = 4.26, and zero drift/vols,
+        // seed 0 draws N = 1 so log_return = -(exp(4.26) - 1) + 4.26 ≈ -65.55.
+        // exp(-65.55) ≈ 3.4041e-29 rounds to 0 in Decimal, but the true price
+        // 1_000_000 * exp(-65.55) ≈ 3.4041e-23 fits in Decimal and must not
+        // collapse to zero.
+        let mut params = create_test_params(
+            2,
+            1.0,
+            1_000_000.0,
+            WalkType::JumpDiffusion {
+                dt: Positive::ONE,
+                drift: Decimal::ZERO,
+                volatility: Positive::ZERO,
+                intensity: Positive::ONE,
+                jump_mean: dec!(4.26),
+                jump_volatility: Positive::ZERO,
+            },
+        );
+        params.seed = Some(0);
+        let path = TestWalker {}.jump_diffusion(&params)?;
+        assert_eq!(path.len(), 2);
+        let actual = decimal_to_f64(path[1].to_dec())?;
+        let expected = 1_000_000.0_f64 * (-(4.26_f64.exp() - 1.0) + 4.26_f64).exp();
+        assert!(
+            actual > 0.0 && ((actual - expected) / expected).abs() < 1e-4,
+            "expected ~{expected:e}, got {actual:e}"
+        );
+
+        // When the final positive price itself cannot be represented in Decimal
+        // (e.g. s0 = 1 with log_return ≈ -65.55 -> ~3.4e-29 < 1e-28), return a
+        // typed error rather than silently emitting Positive::ZERO.
+        let mut underflow_params = create_test_params(
+            2,
+            1.0,
+            1.0,
+            WalkType::JumpDiffusion {
+                dt: Positive::ONE,
+                drift: Decimal::ZERO,
+                volatility: Positive::ZERO,
+                intensity: Positive::ONE,
+                jump_mean: dec!(4.26),
+                jump_volatility: Positive::ZERO,
+            },
+        );
+        underflow_params.seed = Some(0);
+        assert!(matches!(
+            TestWalker {}.jump_diffusion(&underflow_params),
+            Err(SimulationError::WalkError { .. })
         ));
         Ok(())
     }
