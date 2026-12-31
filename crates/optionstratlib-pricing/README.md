@@ -33,21 +33,20 @@ benchmark chain, a deep-in-the-money call and put and a 600% IV. A premium only
 
 | Public entry point | One call at spot ATM | 50 strikes, sequential |
 | --- | ---: | ---: |
-| `OptionPricing::calculate_implied_volatility` (Newton) | 33.92 µs | 4.271 ms |
-| `implied_volatility` (Newton) | 34.10 µs | 4.293 ms |
-| `calculate_iv` (zero-rate Newton wrapper) | 29.10 µs | 3.770 ms |
-| `implied_volatility_jaeckel` (spot) | pending | pending |
-| `black_forward_implied_volatility` (bisection) | 2.410 µs | 146.98 µs |
-| `black_forward_implied_volatility_jaeckel` (forward) | pending | pending |
+| `OptionPricing::calculate_implied_volatility` (Newton) | 23.25 µs | 2.757 ms |
+| `implied_volatility` (Newton) | 21.35 µs | 2.730 ms |
+| `calculate_iv` (zero-rate Newton wrapper) | 18.78 µs | 2.364 ms |
+| `implied_volatility_jaeckel` (spot) | 1.280 µs | 66.61 µs |
+| `black_forward_implied_volatility` (bisection) | 2.053 µs | 107.00 µs |
+| `black_forward_implied_volatility_jaeckel` (forward) | 0.385 µs | 21.69 µs |
 
 The fixture has spot 100, 30 days to expiry, a 5% rate, zero dividends and 25%
 volatility. The single call has strike 100. The chain covers strikes 80 through
 129. Forward quotes are prepared before timing. `calculate_iv` receives the
 undiscounted premium and the forward as its zero-rate underlying.
 
-The two Jäckel rows are being measured again with the in-house solver. The rest
-are Criterion 0.8.2 point estimates from 40 samples on one pinned AMD
-Ryzen 9 5900X core, using rustc 1.100.1, the optimized bench profile, default
+These are Criterion 0.8.2 point estimates from 40 samples on an Apple M4 Max
+in ordinary use, using rustc 1.100.1, the optimized bench profile, default
 pricing features and `-C target-cpu=native`. To reproduce the checks from the
 workspace root, run
 
