@@ -34,7 +34,7 @@
 // the success path too (#857), so it is built in a closure.
 #![deny(clippy::or_fun_call)]
 
-//! # OptionStratLib v0.24.6: Financial Options Library
+//! # OptionStratLib v0.24.7: Financial Options Library
 //!
 //! ## Table of Contents
 //! 1. [Introduction](#introduction)
@@ -480,7 +480,7 @@
 //! ```toml
 //! [dependencies]
 //! # pricing, greeks and volatility, without market data, I/O or charts
-//! optionstratlib = { version = "0.24.6", default-features = false, features = ["pricing"] }
+//! optionstratlib = { version = "0.24.7", default-features = false, features = ["pricing"] }
 //! rust_decimal = "1.43" # for `dec!`
 //! ```
 //!
@@ -489,7 +489,7 @@
 //! ```toml
 //! [dependencies]
 //! optionstratlib-core = "0.24.0"
-//! optionstratlib-pricing = "0.24.4"
+//! optionstratlib-pricing = "0.24.5"
 //! ```
 //!
 //! ## Canonical paths
@@ -1017,7 +1017,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! optionstratlib = "0.24.6"
+//! optionstratlib = "0.24.7"
 //! rust_decimal = "1.43"
 //! ```
 //!
@@ -1037,7 +1037,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! optionstratlib = { version = "0.24.6", features = ["plotly"] }
+//! optionstratlib = { version = "0.24.7", features = ["plotly"] }
 //! rust_decimal = "1.43"
 //! ```
 //!
@@ -1127,7 +1127,7 @@
 //! feature flag: `pricing`, `market`, `analytics`, `strategies`,
 //! `simulation`, `backtest`, `visualization`, `synthetic`, `io` and `schema`,
 //! plus `clock`, which those capabilities always had before it was a feature, so a
-//! plain `optionstratlib = "0.24.6"` keeps the whole library and resolves no
+//! plain `optionstratlib = "0.24.7"` keeps the whole library and resolves no
 //! Plotly, image-export, async-runtime or HTTP package. The default is a
 //! compatibility contract since the 0.22 line, not a statement that a consumer
 //! needs all of it: opt out with `default-features = false` and name only the
