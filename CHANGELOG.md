@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `WalkType::Heston` in `optionstratlib-simulation` now uses the adapted start-of-step
+  variance `v_t` and applies the Itô correction `-0.5 * v_t * dt` in `heston_path` (#1014),
+  removing the anticipatory `avg_variance` diffusion bias and restoring
+  `E[S_T] = S_0 * exp(drift * T)` and exact martingale behavior when `drift = 0`.
+  - **Migration note:** Seeded Heston price paths change; the simulated volatility path
+    (`WalkPath::vols`) and RNG draw stream are unchanged.
 - `WalkType::GeometricBrownian` in `optionstratlib-simulation` now applies the Itô correction
   `-0.5 * σ² * dt` to the log-return step (#1013), restoring `E[S_T] = S_0 * exp(drift * T)`
   and exact martingale behavior when `drift = 0`.

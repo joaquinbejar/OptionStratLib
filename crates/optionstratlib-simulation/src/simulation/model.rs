@@ -89,7 +89,10 @@ pub enum WalkType {
     Heston {
         /// Time step size (fraction of year: daily=1/365, weekly=1/52, etc.)
         dt: Positive,
-        /// Drift parameter (expected return)
+        /// Drift parameter: annualized arithmetic expected return `μ`.
+        ///
+        /// The adapted log-price step applies the Itô correction `(μ - 0.5 * v_t) * dt`,
+        /// so `E[S_T] = S_0 * exp(μ * T)` and `drift = 0` is a martingale.
         drift: Decimal,
         /// Initial volatility parameter (starting volatility level)
         volatility: Positive,
