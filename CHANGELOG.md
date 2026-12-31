@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `WalkType::GeometricBrownian` in `optionstratlib-simulation` now applies the Itô correction
+  `-0.5 * σ² * dt` to the log-return step (#1013), restoring `E[S_T] = S_0 * exp(drift * T)`
+  and exact martingale behavior when `drift = 0`.
+  - **Migration note:** This is a silent behaviour change — every seeded and unseeded
+    `GeometricBrownian` path moves. Callers that previously passed `mu - 0.5 * sigma^2` as
+    `drift` to compensate for the missing term must now pass `mu`, or the correction will be
+    applied twice.
+
 ## [0.24.6] - 2026-11-18
 
 Only `optionstratlib-pricing` (at 0.24.4) and `optionstratlib` (at 0.24.6) are released;

@@ -411,17 +411,19 @@ fn test_deterministic_brownian_seeded_path_matches_pinned() {
 
 #[test]
 fn test_deterministic_geometric_brownian_seeded_path_matches_pinned() {
+    // Re-baselined by #1013: GeometricBrownian now applies the Itô correction
+    // `-0.5 * σ² * dt` so `drift` is the annualized arithmetic expected return.
     assert_pinned(
         geometric_brownian(),
         &[
             dec!(100),
-            dec!(100.10787828890252890383922254),
-            dec!(100.29641348201915847536415810),
-            dec!(100.65021556562893038434140288),
-            dec!(100.38386007203343722218129335),
-            dec!(99.56389357061166548445427736),
-            dec!(99.31286206244896362677039762),
-            dec!(99.57668440752406373512957141),
+            dec!(100.099869978976100),
+            dec!(100.28036733958771335637592758),
+            dec!(100.62606241238757798796681588),
+            dec!(100.35174237591592646622869381),
+            dec!(99.52407597723305029494257517),
+            dec!(99.26520332767039281869950732),
+            dec!(99.52093707496578838405111976),
         ],
         None,
     );
@@ -600,6 +602,9 @@ type PinnedPath = (ExitPolicy, usize, Decimal);
 
 /// Pinned outcomes of every walk, and the summary, for each policy of
 /// [`exit_policies`], in the same order.
+///
+/// Re-baselined by #1013: `seeded_simulator` uses `GeometricBrownian`, which
+/// now applies the `-0.5 * σ² * dt` Itô correction.
 fn pinned_outcomes() -> Vec<(Vec<PinnedPath>, PathStatistics)> {
     vec![
         (
@@ -607,45 +612,45 @@ fn pinned_outcomes() -> Vec<(Vec<PinnedPath>, PathStatistics)> {
                 (
                     ExitPolicy::ProfitPercent(dec!(0.02)),
                     4,
-                    dec!(3.13107420108338488440950979),
+                    dec!(2.92501817739026807449192100),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(-9.50449297052891095084039500),
+                    dec!(-9.82067360625182934266956713),
                 ),
                 (
                     ExitPolicy::ProfitPercent(dec!(0.02)),
-                    1,
-                    dec!(2.03790339885560979327158187),
+                    2,
+                    dec!(4.31778835350598978373564938),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(1.18845730849111921068490390),
+                    dec!(0.83491676476876069440819932),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(-13.55094218966630397629925114),
+                    dec!(-13.85298500873386546352443807),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(5.33867358493727103384128390),
+                    dec!(4.97063267469120063983278165),
                 ),
             ],
             PathStatistics {
                 total_paths: 6,
                 profitable_count: 4,
                 loss_count: 2,
-                average_pnl: dec!(-1.89322111113797166748872778),
-                median_pnl: dec!(1.613180353673364501978242885),
-                std_dev_pnl: dec!(7.698418618611628117249908796),
-                best_pnl: dec!(5.33867358493727103384128390),
-                worst_pnl: dec!(-13.55094218966630397629925114),
+                average_pnl: dec!(-1.7708837741049126022875756417),
+                median_pnl: dec!(1.87996747107951438445006016),
+                std_dev_pnl: dec!(8.02667989244548553157999242),
+                best_pnl: dec!(4.97063267469120063983278165),
+                worst_pnl: dec!(-13.85298500873386546352443807),
                 win_rate: dec!(66.666666666666666666666666670),
-                average_holding_period: dec!(5.50),
+                average_holding_period: dec!(5.6666666666666666666666666667),
             },
         ),
         (
@@ -653,43 +658,43 @@ fn pinned_outcomes() -> Vec<(Vec<PinnedPath>, PathStatistics)> {
                 (
                     ExitPolicy::LossPercent(dec!(0.02)),
                     5,
-                    dec!(-2.59246614454599439043991906),
+                    dec!(-2.83568083414826010628051960),
                 ),
                 (
                     ExitPolicy::LossPercent(dec!(0.02)),
                     2,
-                    dec!(-7.34369550999532982339956817),
+                    dec!(-7.43630550177190522684377198),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(7.48628923580217360291365717),
+                    dec!(7.11074480959100828212640055),
                 ),
                 (
                     ExitPolicy::LossPercent(dec!(0.02)),
                     1,
-                    dec!(-2.12944114934388107072304619),
+                    dec!(-2.178364196988100),
                 ),
                 (
                     ExitPolicy::LossPercent(dec!(0.02)),
                     1,
-                    dec!(-2.72399777335306077210996701),
+                    dec!(-2.772623616992400),
                 ),
                 (
                     ExitPolicy::LossPercent(dec!(0.02)),
                     4,
-                    dec!(-3.12153772724881238670084110),
+                    dec!(-3.31510102397652932160970381),
                 ),
             ],
             PathStatistics {
                 total_paths: 6,
                 profitable_count: 1,
                 loss_count: 5,
-                average_pnl: dec!(-1.7374748447808174734099473933),
-                median_pnl: dec!(-2.658231958949527581274943035),
-                std_dev_pnl: dec!(4.904712819710091469954636495),
-                best_pnl: dec!(7.48628923580217360291365717),
-                worst_pnl: dec!(-7.34369550999532982339956817),
+                average_pnl: dec!(-1.90455506071436439543459914),
+                median_pnl: dec!(-2.8041522255703300531402598),
+                std_dev_pnl: dec!(4.8075158715411856315816858205),
+                best_pnl: dec!(7.11074480959100828212640055),
+                worst_pnl: dec!(-7.43630550177190522684377198),
                 win_rate: dec!(16.666666666666666666666666670),
                 average_holding_period: dec!(3.3333333333333333333333333333),
             },
@@ -699,91 +704,91 @@ fn pinned_outcomes() -> Vec<(Vec<PinnedPath>, PathStatistics)> {
                 (
                     ExitPolicy::TimeSteps(3),
                     3,
-                    dec!(1.93371828671763880277547853),
+                    dec!(1.78093232740441066603346948),
                 ),
                 (
                     ExitPolicy::TimeSteps(3),
                     3,
-                    dec!(-3.47552927038764869490187364),
+                    dec!(-3.62020744072710865933491633),
                 ),
                 (
                     ExitPolicy::TimeSteps(3),
                     3,
-                    dec!(6.35894869176309911583868480),
+                    dec!(6.19952986273835787548975968),
                 ),
                 (
                     ExitPolicy::TimeSteps(3),
                     3,
-                    dec!(-0.38136043321041113223742131),
+                    dec!(-0.53067637760559605259128352),
                 ),
                 (
                     ExitPolicy::TimeSteps(3),
                     3,
-                    dec!(-4.49851263865513125764874821),
+                    dec!(-4.64165748422332459045343464),
                 ),
                 (
                     ExitPolicy::TimeSteps(3),
                     3,
-                    dec!(0.11909558534201548462853665),
-                ),
-            ],
-            PathStatistics {
-                total_paths: 6,
-                profitable_count: 3,
-                loss_count: 3,
-                average_pnl: dec!(0.0093933702615937197424428033),
-                median_pnl: dec!(-0.13113242393419782380444233),
-                std_dev_pnl: dec!(3.9153672796395549553726077206),
-                best_pnl: dec!(6.35894869176309911583868480),
-                worst_pnl: dec!(-4.49851263865513125764874821),
-                win_rate: dec!(50.000),
-                average_holding_period: dec!(3),
-            },
-        ),
-        (
-            vec![
-                (
-                    ExitPolicy::ProfitPercent(dec!(0.03)),
-                    4,
-                    dec!(3.13107420108338488440950979),
-                ),
-                (
-                    ExitPolicy::LossPercent(dec!(0.01)),
-                    2,
-                    dec!(-7.34369550999532982339956817),
-                ),
-                (
-                    ExitPolicy::ProfitPercent(dec!(0.03)),
-                    2,
-                    dec!(4.42215831814424192670993932),
-                ),
-                (
-                    ExitPolicy::LossPercent(dec!(0.01)),
-                    1,
-                    dec!(-2.12944114934388107072304619),
-                ),
-                (
-                    ExitPolicy::LossPercent(dec!(0.01)),
-                    1,
-                    dec!(-2.72399777335306077210996701),
-                ),
-                (
-                    ExitPolicy::LossPercent(dec!(0.01)),
-                    4,
-                    dec!(-3.12153772724881238670084110),
+                    dec!(-0.03097048034934248996757025),
                 ),
             ],
             PathStatistics {
                 total_paths: 6,
                 profitable_count: 2,
                 loss_count: 4,
-                average_pnl: dec!(-1.2942399401189095403023288933),
-                median_pnl: dec!(-2.4267194613484709214165066),
-                std_dev_pnl: dec!(4.357460561192561078899785334),
-                best_pnl: dec!(4.42215831814424192670993932),
-                worst_pnl: dec!(-7.34369550999532982339956817),
+                average_pnl: dec!(-0.1405082654604338751373292633),
+                median_pnl: dec!(-0.280823428977469271279426885),
+                std_dev_pnl: dec!(3.9094986313067450874311285380),
+                best_pnl: dec!(6.19952986273835787548975968),
+                worst_pnl: dec!(-4.64165748422332459045343464),
                 win_rate: dec!(33.333333333333333333333333330),
-                average_holding_period: dec!(2.3333333333333333333333333333),
+                average_holding_period: dec!(3),
+            },
+        ),
+        (
+            vec![
+                (
+                    ExitPolicy::LossPercent(dec!(0.01)),
+                    5,
+                    dec!(-2.83568083414826010628051960),
+                ),
+                (
+                    ExitPolicy::LossPercent(dec!(0.01)),
+                    2,
+                    dec!(-7.43630550177190522684377198),
+                ),
+                (
+                    ExitPolicy::ProfitPercent(dec!(0.03)),
+                    2,
+                    dec!(4.31778835350598978373564938),
+                ),
+                (
+                    ExitPolicy::LossPercent(dec!(0.01)),
+                    1,
+                    dec!(-2.178364196988100),
+                ),
+                (
+                    ExitPolicy::LossPercent(dec!(0.01)),
+                    1,
+                    dec!(-2.772623616992400),
+                ),
+                (
+                    ExitPolicy::LossPercent(dec!(0.01)),
+                    4,
+                    dec!(-3.31510102397652932160970381),
+                ),
+            ],
+            PathStatistics {
+                total_paths: 6,
+                profitable_count: 1,
+                loss_count: 5,
+                average_pnl: dec!(-2.3700478033952008118330576683),
+                median_pnl: dec!(-2.8041522255703300531402598),
+                std_dev_pnl: dec!(3.7868950111571408272370285605),
+                best_pnl: dec!(4.31778835350598978373564938),
+                worst_pnl: dec!(-7.43630550177190522684377198),
+                win_rate: dec!(16.666666666666666666666666670),
+                average_holding_period: dec!(2.50),
             },
         ),
         (
@@ -791,43 +796,43 @@ fn pinned_outcomes() -> Vec<(Vec<PinnedPath>, PathStatistics)> {
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(-3.45291616149949416241319444),
+                    dec!(-3.79024029335183892834857034),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(-9.50449297052891095084039500),
+                    dec!(-9.82067360625182934266956713),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(7.48628923580217360291365717),
+                    dec!(7.11074480959100828212640055),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(1.18845730849111921068490390),
+                    dec!(0.83491676476876069440819932),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(-13.55094218966630397629925114),
+                    dec!(-13.85298500873386546352443807),
                 ),
                 (
                     ExitPolicy::Expiration,
                     7,
-                    dec!(5.33867358493727103384128390),
+                    dec!(4.97063267469120063983278165),
                 ),
             ],
             PathStatistics {
                 total_paths: 6,
                 profitable_count: 3,
                 loss_count: 3,
-                average_pnl: dec!(-2.082488532077357540352165935),
-                median_pnl: dec!(-1.13222942650418747586414527),
-                std_dev_pnl: dec!(8.316536453333854824302524666),
-                best_pnl: dec!(7.48628923580217360291365717),
-                worst_pnl: dec!(-13.55094218966630397629925114),
+                average_pnl: dec!(-2.4246007765477606863625323367),
+                median_pnl: dec!(-1.47766176429153911697018551),
+                std_dev_pnl: dec!(8.287479455156356916728209419),
+                best_pnl: dec!(7.11074480959100828212640055),
+                worst_pnl: dec!(-13.85298500873386546352443807),
                 win_rate: dec!(50.000),
                 average_holding_period: dec!(7),
             },
@@ -941,17 +946,19 @@ fn test_deterministic_walk_steps_par_equals_walk_steps_for_every_walk_type() {
 
 #[test]
 fn test_deterministic_simulator_seeded_walks_match_pinned() {
+    // Re-baselined by #1013: `seeded_simulator` uses `GeometricBrownian`,
+    // which now applies the `-0.5 * σ² * dt` Itô correction.
     let sim = seeded_simulator();
     assert_eq!(sim.len(), SIMULATOR_WALKS);
     assert_close(
         &terminal_prices(&sim),
         &[
-            dec!(96.54708383850050583758680556),
-            dec!(90.49550702947108904915960500),
-            dec!(107.48628923580217360291365717),
-            dec!(101.18845730849111921068490390),
-            dec!(86.44905781033369602370074886),
-            dec!(105.33867358493727103384128390),
+            dec!(96.20975970664816107165142966),
+            dec!(90.17932639374817065733043287),
+            dec!(107.11074480959100828212640055),
+            dec!(100.83491676476876069440819932),
+            dec!(86.14701499126613453647556193),
+            dec!(104.97063267469120063983278165),
         ],
         "simulator terminal prices",
     );
@@ -1052,10 +1059,8 @@ fn test_deterministic_seeded_mc_price_matches_pinned() {
         .get_mc_option_price(&option)
         .unwrap_or_else(|e| panic!("pricing failed: {e}"))
         .to_dec();
-    // Re-baselined by #844: each path's payoff is the exact `Decimal`
-    // intrinsic value instead of an `f64` difference taken back to
-    // `Decimal`, which moves the mean by `8.0e-16` from
-    // `2.3259914839804568426769173659`.
-    let pinned = dec!(2.3259914839804576472702068362);
+    // Re-baselined by #1013: `seeded_simulator` uses `GeometricBrownian`,
+    // which now applies the `-0.5 * σ² * dt` Itô correction.
+    let pinned = dec!(2.1438870847246838278751078386);
     assert_close(&[price], &[pinned], "Monte-Carlo price");
 }
