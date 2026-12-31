@@ -368,6 +368,7 @@ thiserror -> thiserror-impl
 thiserror-impl -> proc-macro2
 thiserror-impl -> quote
 thiserror-impl -> syn
+thiserror-impl -> unicode-ident
 tokio -> pin-project-lite
 tracing -> pin-project-lite
 tracing -> tracing-attributes
