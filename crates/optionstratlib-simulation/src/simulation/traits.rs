@@ -10,9 +10,13 @@ use optionstratlib_core::model::decimal::{
 use optionstratlib_core::utils::deterministic_rng;
 use rand::Rng;
 use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 use std::convert::TryInto;
 use std::fmt::{Debug, Display};
 use std::ops::AddAssign;
+
+/// Factor `1/2` used by the Itô correction `-0.5 * σ² * dt`.
+const HALF: Decimal = dec!(0.5);
 
 /// Runs a built-in walk kernel on the random stream `params.seed` selects.
 ///
@@ -606,6 +610,22 @@ where
             let mut current_value: Positive = params.ystep_as_positive()?;
             values.push(current_value);
             let sqrt_dt = p_sqrt(&dt, "simulation::traits::geometric_brownian")?;
+            if params.size <= 1 {
+                return Ok(values);
+            }
+            // (μ - ½σ²) * dt: Itô correction so `drift` is the annualized
+            // arithmetic expected return (`E[S_T] = S_0 * exp(μ * T)`).
+            let sigma_sq = d_mul(
+                volatility.to_dec(),
+                volatility.to_dec(),
+                "simulation::gbm::ito",
+            )?;
+            let half_sigma_sq = d_mul(HALF, sigma_sq, "simulation::gbm::ito")?;
+            let drift_dt = d_mul(
+                d_sub(drift, half_sigma_sq, "simulation::gbm::ito")?,
+                dt.to_dec(),
+                "simulation::gbm::drift",
+            )?;
 
             for _ in 1..params.size {
                 // σ * √dt * Z
@@ -618,15 +638,11 @@ where
                     sqrt_dt.to_dec(),
                     "simulation::gbm::diffusion",
                 )?;
-                // μ * dt
-                let drift_term = d_add(
-                    d_mul(drift, dt.to_dec(), "simulation::gbm::drift")?,
-                    diffusion,
-                    "simulation::gbm::drift",
-                )?;
+                // (μ - ½σ²) * dt + σ * √dt * Z
+                let log_return = d_add(drift_dt, diffusion, "simulation::gbm::log_return")?;
                 // `f64` exponential (#860), about 1e-16 relative.
                 current_value = current_value
-                    .checked_mul_dec(d_exp_f64(drift_term, "simulation::gbm::price")?)?;
+                    .checked_mul_dec(d_exp_f64(log_return, "simulation::gbm::price")?)?;
                 values.push(current_value);
             }
             Ok(values)
@@ -1498,6 +1514,178 @@ mod tests_walk_type_able {
         let result = walker.geometric_brownian(&params)?;
 
         assert_eq!(result.len(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_gbm_sample_mean_and_log_moments_match_theory() -> Result<(), SimulationError> {
+        use rayon::prelude::*;
+
+        // 20_000 paths with σ = 0.25, T = 1.0 (20 steps of dt = 0.05):
+        // SE(S_T / S_0) ≈ 0.254 / sqrt(20_000) ≈ 0.0018, so 5 SE ≈ 0.009,
+        // whereas omitting `-0.5 * σ² * dt` biases E[S_1] by +0.0317 (> 17 SE).
+        const PATHS: usize = 20_000;
+        const STEPS: usize = 20;
+        let dt = Positive::new_decimal(dec!(0.05))?;
+        let sigma = Positive::new_decimal(dec!(0.25))?;
+        let s0 = 100.0_f64;
+        let t = 1.0_f64;
+        let sigma_f = 0.25_f64;
+
+        for (case_idx, drift_dec) in [Decimal::ZERO, dec!(0.08)].into_iter().enumerate() {
+            let mu = decimal_to_f64(drift_dec)?;
+            let walk_type = WalkType::GeometricBrownian {
+                dt,
+                drift: drift_dec,
+                volatility: sigma,
+            };
+            let terminals: Vec<f64> = (0..PATHS)
+                .into_par_iter()
+                .map(|i| {
+                    let seed = 10_130_000_u64 + (case_idx as u64) * 1_000_000 + i as u64;
+                    let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                    params.seed = Some(seed);
+                    let path = TestWalker {}.geometric_brownian(&params)?;
+                    let last = path.last().copied().ok_or_else(|| {
+                        SimulationError::walk_error("empty geometric brownian path")
+                    })?;
+                    Ok::<f64, SimulationError>(decimal_to_f64(last.to_dec())?)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let n = terminals.len() as f64;
+            let mean_s = terminals.iter().sum::<f64>() / n;
+            let var_s = terminals.iter().map(|&s| (s - mean_s).powi(2)).sum::<f64>() / (n - 1.0);
+            let se_s = (var_s / n).sqrt();
+            let expected_s = s0 * (mu * t).exp();
+            assert!(
+                (mean_s - expected_s).abs() <= 5.0 * se_s,
+                "drift={drift_dec}: sample mean {mean_s} differs from S0*exp(mu*T)={expected_s} by more than 5 SE ({se_s})"
+            );
+
+            let log_rets: Vec<f64> = terminals.iter().map(|&s| (s / s0).ln()).collect();
+            let mean_lr = log_rets.iter().sum::<f64>() / n;
+            let var_lr = log_rets.iter().map(|&r| (r - mean_lr).powi(2)).sum::<f64>() / (n - 1.0);
+            let se_lr = (var_lr / n).sqrt();
+            let expected_lr = (mu - 0.5 * sigma_f * sigma_f) * t;
+            assert!(
+                (mean_lr - expected_lr).abs() <= 5.0 * se_lr,
+                "drift={drift_dec}: log-return mean {mean_lr} differs from {expected_lr} by more than 5 SE ({se_lr})"
+            );
+
+            let expected_var_lr = sigma_f * sigma_f * t;
+            let se_var_lr = expected_var_lr * (2.0 / (n - 1.0)).sqrt();
+            assert!(
+                (var_lr - expected_var_lr).abs() <= 5.0 * se_var_lr,
+                "drift={drift_dec}: log-return variance {var_lr} differs from {expected_var_lr} by more than 5 SE ({se_var_lr})"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_gbm_monte_carlo_european_call_matches_black_scholes() -> Result<(), SimulationError> {
+        use optionstratlib_core::model::Options;
+        use optionstratlib_core::model::types::{OptionStyle, OptionType, Side};
+        use optionstratlib_pricing::pricing::black_scholes_model::black_scholes;
+        use rayon::prelude::*;
+
+        const PATHS: usize = 20_000;
+        const STEPS: usize = 20;
+        let dt = Positive::new_decimal(dec!(0.05))?;
+        let r = dec!(0.05);
+        let sigma = Positive::new_decimal(dec!(0.20))?;
+        let s0 = 100.0_f64;
+        let strike = 100.0_f64;
+        let discount = (-0.05_f64).exp();
+
+        let walk_type = WalkType::GeometricBrownian {
+            dt,
+            drift: r,
+            volatility: sigma,
+        };
+        let payoffs: Vec<f64> = (0..PATHS)
+            .into_par_iter()
+            .map(|i| {
+                let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                params.seed = Some(10_135_000_u64 + i as u64);
+                let path = TestWalker {}.geometric_brownian(&params)?;
+                let st = decimal_to_f64(
+                    path.last()
+                        .copied()
+                        .ok_or_else(|| SimulationError::walk_error("empty gbm path"))?
+                        .to_dec(),
+                )?;
+                Ok::<f64, SimulationError>((st - strike).max(0.0) * discount)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let n = payoffs.len() as f64;
+        let mc_price = payoffs.iter().sum::<f64>() / n;
+        let var_p = payoffs.iter().map(|&p| (p - mc_price).powi(2)).sum::<f64>() / (n - 1.0);
+        let se = (var_p / n).sqrt();
+
+        let option = Options::new(
+            OptionType::European,
+            Side::Long,
+            "TEST".to_string(),
+            Positive::HUNDRED,
+            ExpirationDate::Days(Positive::new_decimal(dec!(365))?),
+            sigma,
+            Positive::ONE,
+            Positive::HUNDRED,
+            r,
+            OptionStyle::Call,
+            Positive::ZERO,
+            None,
+        );
+        let bs_price =
+            decimal_to_f64(black_scholes(&option).map_err(|e| {
+                SimulationError::walk_error(&format!("black_scholes failed: {e}"))
+            })?)?;
+        assert!(
+            (mc_price - bs_price).abs() <= 5.0 * se,
+            "GBM MC call {mc_price} differs from Black-Scholes {bs_price} by more than 5 SE ({se})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_gbm_scale_invariance_and_draw_count() -> Result<(), SimulationError> {
+        let walk_type = WalkType::GeometricBrownian {
+            dt: Positive::new_decimal(dec!(0.004))?,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+        };
+        let mut p1 = create_test_params(16, 1.0, 100.0, walk_type.clone());
+        p1.seed = Some(1013);
+        let mut p2 = create_test_params(16, 1.0, 350.0, walk_type.clone());
+        p2.seed = Some(1013);
+
+        let path1 = TestWalker {}.geometric_brownian(&p1)?;
+        let path2 = TestWalker {}.geometric_brownian(&p2)?;
+        let scale = dec!(3.5);
+        for (a, b) in path1.iter().zip(&path2) {
+            let expected = a.to_dec() * scale;
+            assert!(
+                (b.to_dec() - expected).abs() <= dec!(0.000000000001) * expected,
+                "scale invariance broken: {} vs {}",
+                b.to_dec(),
+                expected
+            );
+        }
+
+        // Verify exact draw count and order: `size - 1` standard normal draws.
+        let mut rng_kernel = deterministic_rng(1013);
+        let mut rng_ref = deterministic_rng(1013);
+        let _ = geometric_brownian_path(&p1, &mut rng_kernel)?;
+        for _ in 1..p1.size {
+            let _ = decimal_normal_sample_with(&mut rng_ref);
+        }
+        assert_eq!(
+            decimal_normal_sample_with(&mut rng_kernel),
+            decimal_normal_sample_with(&mut rng_ref)
+        );
         Ok(())
     }
 

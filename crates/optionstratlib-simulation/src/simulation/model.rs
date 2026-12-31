@@ -22,7 +22,10 @@ pub enum WalkType {
     GeometricBrownian {
         /// Time step size (fraction of year: daily=1/365, weekly=1/52, etc.)
         dt: Positive,
-        /// Drift parameter (expected return or growth rate)
+        /// Drift parameter: annualized arithmetic expected return `μ`.
+        ///
+        /// The log-return step applies the Itô correction `(μ - 0.5 * σ²) * dt`,
+        /// so `E[S_T] = S_0 * exp(μ * T)` and `drift = 0` is a martingale.
         drift: Decimal,
         /// Volatility parameter (annualized standard deviation)
         volatility: Positive,
