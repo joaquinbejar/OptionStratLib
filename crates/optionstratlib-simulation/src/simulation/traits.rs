@@ -1288,8 +1288,13 @@ where
     ///
     /// Returns [`SimulationError::InvalidWalkType`] when
     /// `params.walk_type` is not a [`WalkType::JumpDiffusion`]
-    /// variant, and [`SimulationError::PositiveError`] when a jumped
-    /// sample underflows below zero.
+    /// variant, [`SimulationError::InvalidParameters`] when the
+    /// per-step Poisson rate `intensity * dt` exceeds `1_000_000` or
+    /// cannot be accepted by the sampler, [`SimulationError::WalkError`]
+    /// when a positive price underflows the `Decimal` representation,
+    /// and [`SimulationError::PositiveError`] or
+    /// [`SimulationError::Decimal`] on arithmetic overflow or invariant
+    /// violation.
     fn jump_diffusion(&self, params: &WalkParams<X, Y>) -> Result<Vec<Positive>, SimulationError> {
         with_walk_rng!(params, jump_diffusion_path)
     }

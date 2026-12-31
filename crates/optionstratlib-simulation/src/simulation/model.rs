@@ -68,7 +68,11 @@ pub enum WalkType {
         drift: Decimal,
         /// Volatility parameter (annualized standard deviation of continuous part)
         volatility: Positive,
-        /// Jump intensity `λ` (expected number of jumps per year)
+        /// Jump intensity `λ` (expected number of jumps per year).
+        ///
+        /// The per-step Poisson rate `intensity * dt` must not exceed
+        /// `1_000_000`; larger rates return
+        /// [`crate::error::SimulationError::InvalidParameters`].
         intensity: Positive,
         /// Mean `μ_J` of the log-jump size `J` (e.g. `-0.02` is about `-1.98%` per jump)
         jump_mean: Decimal,
