@@ -44,8 +44,8 @@ fn scale_positive_by_exp(
     if price.is_zero() {
         return Ok(Positive::ZERO);
     }
-    let mult = d_exp_f64(log_return, context)?;
-    if !mult.is_zero() {
+    if log_return >= EXP_UNDERFLOW_CHUNK {
+        let mult = d_exp_f64(log_return, context)?;
         let next = price.checked_mul_dec(mult)?;
         if !next.is_zero() {
             return Ok(next);
@@ -54,10 +54,10 @@ fn scale_positive_by_exp(
             "{context}: positive price underflowed Decimal representation"
         )));
     }
-    // `exp(log_return)` rounded to zero in `Decimal` (log_return < -64.5),
-    // but `price * exp(log_return)` may still fit in `Decimal` when `price`
-    // is large. Apply the exponent in `-30` chunks so each factor stays well
-    // inside `Decimal` precision.
+    // `exp(log_return)` loses significant digits in `Decimal` well before it
+    // hits zero (`exp(-30) ≈ 9.36e-14` still has ~15 digits, whereas
+    // `exp(-64.4) ≈ 1e-28` has only 1). Apply the exponent in `-30` chunks so
+    // each factor stays well inside `Decimal` precision.
     let mut scaled = price;
     let mut remaining = log_return;
     while remaining < Decimal::ZERO {
@@ -2227,34 +2227,40 @@ mod tests_walk_type_able {
 
     #[test]
     fn test_jump_diffusion_multiplier_underflow_scales_or_errors() -> Result<(), SimulationError> {
-        // Regression from PR #1020 review: with s0 = 1_000_000, size = 2,
-        // seed = 0, dt = intensity = 1, jump_mean = 4.26, and zero drift/vols,
-        // seed 0 draws N = 1 so log_return = -(exp(4.26) - 1) + 4.26 ≈ -65.55.
-        // exp(-65.55) ≈ 3.4041e-29 rounds to 0 in Decimal, but the true price
-        // 1_000_000 * exp(-65.55) ≈ 3.4041e-23 fits in Decimal and must not
-        // collapse to zero.
-        let mut params = create_test_params(
-            2,
-            1.0,
-            1_000_000.0,
-            WalkType::JumpDiffusion {
-                dt: Positive::ONE,
-                drift: Decimal::ZERO,
-                volatility: Positive::ZERO,
-                intensity: Positive::ONE,
-                jump_mean: dec!(4.26),
-                jump_volatility: Positive::ZERO,
-            },
-        );
-        params.seed = Some(0);
-        let path = TestWalker {}.jump_diffusion(&params)?;
-        assert_eq!(path.len(), 2);
-        let actual = decimal_to_f64(path[1].to_dec())?;
-        let expected = 1_000_000.0_f64 * (-(4.26_f64.exp() - 1.0) + 4.26_f64).exp();
-        assert!(
-            actual > 0.0 && ((actual - expected) / expected).abs() < 1e-4,
-            "expected ~{expected:e}, got {actual:e}"
-        );
+        // Regressions from PR #1020 review: with s0 = 1_000_000, size = 2,
+        // seed = 0, dt = intensity = 1, zero drift/vols, and jump_mean in
+        // {4.24, 4.25, 4.26}, seed 0 draws N = 1 so exp(log_return) sits right
+        // above or below Decimal's 1e-28 underflow boundary. The chunked
+        // scaling must preserve precision across all three cases instead of
+        // truncating to 1e-22 (at 4.24) or collapsing to 0 (at 4.26).
+        for (jump_mean_dec, jump_mean_f64) in [
+            (dec!(4.24), 4.24_f64),
+            (dec!(4.25), 4.25_f64),
+            (dec!(4.26), 4.26_f64),
+        ] {
+            let mut params = create_test_params(
+                2,
+                1.0,
+                1_000_000.0,
+                WalkType::JumpDiffusion {
+                    dt: Positive::ONE,
+                    drift: Decimal::ZERO,
+                    volatility: Positive::ZERO,
+                    intensity: Positive::ONE,
+                    jump_mean: jump_mean_dec,
+                    jump_volatility: Positive::ZERO,
+                },
+            );
+            params.seed = Some(0);
+            let path = TestWalker {}.jump_diffusion(&params)?;
+            assert_eq!(path.len(), 2);
+            let actual = decimal_to_f64(path[1].to_dec())?;
+            let expected = 1_000_000.0_f64 * (-(jump_mean_f64.exp() - 1.0) + jump_mean_f64).exp();
+            assert!(
+                actual > 0.0 && ((actual - expected) / expected).abs() < 1e-4,
+                "jump_mean={jump_mean_dec}: expected ~{expected:e}, got {actual:e}"
+            );
+        }
 
         // When the final positive price itself cannot be represented in Decimal
         // (e.g. s0 = 1 with log_return ≈ -65.55 -> ~3.4e-29 < 1e-28), return a
