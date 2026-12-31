@@ -324,6 +324,46 @@ fn decimal_itm_time_value_below_one_f64_ulp_is_preserved() {
 }
 
 #[test]
+fn spot_quotes_within_the_discount_rounding_of_a_bound_are_not_resolved() {
+    // Against 90 digit references, the first premium is 1.4e-27 below the
+    // discounted intrinsic value and the second 3.7e-28 above it (IV 2.53%).
+    // `Decimal` cannot tell either side, so neither may give a volatility or
+    // be called invalid. The third is 1e-22 above intrinsic: valid, but the
+    // rounding of the strike leg could still move its volatility.
+    for (rate, premium) in [
+        (dec!(0.12), dec!(29.046365062627398757794781697)),
+        (dec!(0.05), dec!(23.901646039942879272685974418)),
+        (dec!(0.05), dec!(23.90164603994287927268607)),
+    ] {
+        let mut option = european(OptionStyle::Call, dec!(100), dec!(80));
+        option.risk_free_rate = rate;
+        let result = implied_volatility_jaeckel(pos(premium), &option);
+        assert!(
+            matches!(result, Err(VolatilityError::NumericalFailure { .. })),
+            "rate={rate} premium={premium}: {result:?}"
+        );
+    }
+    // The put at its upper bound, the discounted strike, to within rounding.
+    let mut put = european(OptionStyle::Put, dec!(100), dec!(80));
+    put.risk_free_rate = dec!(0.05);
+    let result = implied_volatility_jaeckel(pos(dec!(76.098353960057120727314025582)), &put);
+    assert!(
+        matches!(result, Err(VolatilityError::NumericalFailure { .. })),
+        "{result:?}"
+    );
+    // Clearly beyond a bound stays an invalid price.
+    let mut call = european(OptionStyle::Call, dec!(100), dec!(80));
+    call.risk_free_rate = dec!(0.05);
+    for premium in [dec!(23.9016460399), dec!(100), dec!(100.01)] {
+        let result = implied_volatility_jaeckel(pos(premium), &call);
+        assert!(
+            matches!(result, Err(VolatilityError::InvalidPrice { .. })),
+            "premium={premium}: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn put_call_parity_preserves_time_value_below_the_intrinsic_values_decimal_precision() {
     // F - K rounds to 99 in Decimal; the exact put premium is K - (F - C).
     let strike = pos(dec!(1.0000000000000000000000000001));
