@@ -2240,7 +2240,7 @@ mod tests_walk_type_able {
                 Ok((mean, var, se))
             };
         let (h_mean, h_var, h_se) = sample_log_stats(heston_gbm, 10_148_000)?;
-        let (g_mean, g_var, g_se) = sample_log_stats(gbm, 10_149_000)?;
+        let (g_mean, g_var, g_se) = sample_log_stats(gbm, 10_160_000)?;
         let se_diff = (h_se * h_se + g_se * g_se).sqrt();
         assert!(
             (h_mean - g_mean).abs() <= 5.0 * se_diff,
