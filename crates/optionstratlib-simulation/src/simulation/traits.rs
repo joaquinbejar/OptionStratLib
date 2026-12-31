@@ -4,7 +4,7 @@ use crate::simulation::ou::ou_path;
 use crate::simulation::{WalkParams, WalkType, path_buffer};
 use optionstratlib_core::model::Positive;
 use optionstratlib_core::model::decimal::{
-    d_add, d_div, d_exp, d_exp_f64, d_mul, d_sqrt, d_sqrt_f64, d_sub, decimal_normal_sample_with,
+    d_add, d_exp, d_exp_f64, d_mul, d_sqrt, d_sqrt_f64, d_sub, decimal_normal_sample_with,
     decimal_to_f64, decimal_uniform_sample_with, finite_decimal, p_sqrt,
 };
 use optionstratlib_core::utils::deterministic_rng;
@@ -280,23 +280,17 @@ where
                 )?
                 .max(Decimal::ZERO);
 
-                // Update price using the average variance over the step
-                let avg_variance = d_div(
-                    d_add(variance, variance_new, "simulation::heston::avg_variance")?,
-                    Decimal::TWO,
-                    "simulation::heston::avg_variance",
-                )?;
-                let avg_variance_sqrt = d_sqrt_f64(
-                    avg_variance,
-                    "simulation::heston::avg_variance_sqrt",
-                )
-                .map_err(|_| {
-                    SimulationError::walk_error("Heston: sqrt(avg_variance) failed (overflow)")
-                })?;
+                // Adapted Euler-Maruyama price step with Itô correction:
+                // (μ - ½v_t) * dt + √v_t * z1 * √dt
+                let half_variance = d_mul(HALF, variance, "simulation::heston::ito")?;
                 let price_change = d_add(
-                    d_mul(drift, dt.to_dec(), "simulation::heston::price_change")?,
                     d_mul(
-                        d_mul(avg_variance_sqrt, z1, "simulation::heston::price_change")?,
+                        d_sub(drift, half_variance, "simulation::heston::ito")?,
+                        dt.to_dec(),
+                        "simulation::heston::price_change",
+                    )?,
+                    d_mul(
+                        d_mul(variance_sqrt, z1, "simulation::heston::price_change")?,
                         dt_sqrt,
                         "simulation::heston::price_change",
                     )?,
@@ -1888,6 +1882,378 @@ mod tests_walk_type_able {
         let result = walker.heston(&params)?;
 
         assert_eq!(result.len(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_heston_sample_mean_matches_expected_return_zero_and_nonzero_drift()
+    -> Result<(), SimulationError> {
+        use rayon::prelude::*;
+
+        // Parameters from #1014: v0 = 0.04 (vol = 0.20), kappa = 5, theta = 0.04,
+        // xi = 0.5, rho = -0.7, T = 1.0 (100 steps of dt = 0.01), 20_000 paths.
+        // SE(S_1 / S_0) ≈ 0.0014 -> 5 SE ≈ 0.007, whereas the old scheme had a
+        // ~-6.75% bias (> 45 SE).
+        const PATHS: usize = 20_000;
+        const STEPS: usize = 100;
+        let dt = Positive::new_decimal(dec!(0.01))?;
+        let s0 = 100.0_f64;
+        let t = 1.0_f64;
+
+        for (case_idx, drift_dec) in [Decimal::ZERO, dec!(0.06)].into_iter().enumerate() {
+            let mu = decimal_to_f64(drift_dec)?;
+            let walk_type = WalkType::Heston {
+                dt,
+                drift: drift_dec,
+                volatility: Positive::new_decimal(dec!(0.20))?,
+                kappa: Positive::new_decimal(dec!(5.0))?,
+                theta: Positive::new_decimal(dec!(0.04))?,
+                xi: Positive::new_decimal(dec!(0.50))?,
+                rho: dec!(-0.7),
+            };
+            let terminals: Vec<f64> = (0..PATHS)
+                .into_par_iter()
+                .map(|i| {
+                    let seed = 10_140_000_u64 + (case_idx as u64) * 1_000_000 + i as u64;
+                    let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                    params.seed = Some(seed);
+                    let path = TestWalker {}.heston(&params)?;
+                    let last = path
+                        .last()
+                        .copied()
+                        .ok_or_else(|| SimulationError::walk_error("empty heston path"))?;
+                    Ok::<f64, SimulationError>(decimal_to_f64(last.to_dec())?)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let n = terminals.len() as f64;
+            let mean_s = terminals.iter().sum::<f64>() / n;
+            let var_s = terminals.iter().map(|&s| (s - mean_s).powi(2)).sum::<f64>() / (n - 1.0);
+            let se_s = (var_s / n).sqrt();
+            let expected_s = s0 * (mu * t).exp();
+            assert!(
+                (mean_s - expected_s).abs() <= 5.0 * se_s,
+                "Heston drift={drift_dec}: sample mean {mean_s} differs from S0*exp(mu*T)={expected_s} by more than 5 SE ({se_s})"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_heston_monte_carlo_european_call_matches_semi_analytic() -> Result<(), SimulationError>
+    {
+        use optionstratlib_core::model::Options;
+        use optionstratlib_core::model::types::{OptionStyle, OptionType, Side};
+        use optionstratlib_pricing::pricing::black_scholes_model::black_scholes;
+        use rayon::prelude::*;
+
+        // Minimal complex arithmetic for Heston (1993) Little-Heston-Trap
+        // characteristic function (Albrecher et al., 2007).
+        #[derive(Clone, Copy)]
+        struct C(f64, f64);
+        impl C {
+            fn add(self, o: Self) -> Self {
+                Self(self.0 + o.0, self.1 + o.1)
+            }
+            fn sub(self, o: Self) -> Self {
+                Self(self.0 - o.0, self.1 - o.1)
+            }
+            fn mul(self, o: Self) -> Self {
+                Self(self.0 * o.0 - self.1 * o.1, self.0 * o.1 + self.1 * o.0)
+            }
+            fn div(self, o: Self) -> Self {
+                let d = o.0 * o.0 + o.1 * o.1;
+                Self(
+                    (self.0 * o.0 + self.1 * o.1) / d,
+                    (self.1 * o.0 - self.0 * o.1) / d,
+                )
+            }
+            fn scale(self, s: f64) -> Self {
+                Self(self.0 * s, self.1 * s)
+            }
+            fn exp(self) -> Self {
+                let e = self.0.exp();
+                Self(e * self.1.cos(), e * self.1.sin())
+            }
+            fn ln(self) -> Self {
+                Self(self.0.hypot(self.1).ln(), self.1.atan2(self.0))
+            }
+            fn sqrt(self) -> Self {
+                let r = self.0.hypot(self.1);
+                if self.0 >= 0.0 {
+                    let re = ((r + self.0) * 0.5).sqrt();
+                    let im = if re == 0.0 { 0.0 } else { self.1 / (2.0 * re) };
+                    Self(re, im)
+                } else {
+                    let im = ((r - self.0) * 0.5).sqrt().copysign(self.1);
+                    let re = if im == 0.0 { 0.0 } else { self.1 / (2.0 * im) };
+                    Self(re.abs(), im)
+                }
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        struct HestonRef {
+            s0: f64,
+            k: f64,
+            r: f64,
+            t: f64,
+            v0: f64,
+            kappa: f64,
+            theta: f64,
+            xi: f64,
+            rho: f64,
+        }
+
+        fn heston_cf(u: C, p: HestonRef) -> C {
+            let iu = C(-u.1, u.0);
+            let b = C(p.kappa, 0.0).sub(iu.scale(p.rho * p.xi));
+            let u_sq = u.mul(u);
+            let d = b.mul(b).add(iu.add(u_sq).scale(p.xi * p.xi)).sqrt();
+            let b_minus_d = b.sub(d);
+            let b_plus_d = b.add(d);
+            let g = b_minus_d.div(b_plus_d);
+            let exp_neg_dt = d.scale(-p.t).exp();
+            let one = C(1.0, 0.0);
+            let xi_sq = p.xi * p.xi;
+            let c_term = b_minus_d
+                .scale(p.t)
+                .sub(one.sub(g.mul(exp_neg_dt)).div(one.sub(g)).ln().scale(2.0))
+                .scale(p.kappa * p.theta / xi_sq);
+            let d_term = b_minus_d
+                .div(C(xi_sq, 0.0))
+                .mul(one.sub(exp_neg_dt).div(one.sub(g.mul(exp_neg_dt))));
+            let drift_phase = iu.scale(p.s0.ln() + p.r * p.t);
+            drift_phase.add(c_term).add(d_term.scale(p.v0)).exp()
+        }
+
+        fn heston_call_semi_analytic(p: HestonRef) -> f64 {
+            // Composite Simpson rule on [1e-6, 120.0] with 2000 subintervals.
+            const N: usize = 2000;
+            let a = 1e-6_f64;
+            let b = 120.0_f64;
+            let h = (b - a) / (N as f64);
+            let ln_k = p.k.ln();
+            let fwd = p.s0 * (p.r * p.t).exp();
+            let mut sum1 = 0.0_f64;
+            let mut sum2 = 0.0_f64;
+            for i in 0..=N {
+                let u = a + (i as f64) * h;
+                let w = if i == 0 || i == N {
+                    1.0
+                } else if i % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                let e_neg_iuk = C(0.0, -u * ln_k).exp();
+                let iu = C(0.0, u);
+                let phi2 = heston_cf(C(u, 0.0), p);
+                let phi1 = heston_cf(C(u, -1.0), p);
+                sum2 += w * e_neg_iuk.mul(phi2).div(iu).0;
+                sum1 += w * e_neg_iuk.mul(phi1).div(iu.scale(fwd)).0;
+            }
+            let p1 = 0.5 + (h / 3.0) * sum1 / std::f64::consts::PI;
+            let p2 = 0.5 + (h / 3.0) * sum2 / std::f64::consts::PI;
+            p.s0 * p1 - p.k * (-p.r * p.t).exp() * p2
+        }
+
+        // Self-check: semi-analytic Heston matches Black-Scholes in the xi -> 0 limit.
+        let s0 = 100.0_f64;
+        let strike = 100.0_f64;
+        let r = 0.05_f64;
+        let t = 1.0_f64;
+        let bs_option = Options::new(
+            OptionType::European,
+            Side::Long,
+            "TEST".to_string(),
+            Positive::HUNDRED,
+            ExpirationDate::Days(Positive::new_decimal(dec!(365))?),
+            Positive::new_decimal(dec!(0.20))?,
+            Positive::ONE,
+            Positive::HUNDRED,
+            dec!(0.05),
+            OptionStyle::Call,
+            Positive::ZERO,
+            None,
+        );
+        let bs_ref =
+            decimal_to_f64(black_scholes(&bs_option).map_err(|e| {
+                SimulationError::walk_error(&format!("black_scholes failed: {e}"))
+            })?)?;
+        let heston_bs_limit = heston_call_semi_analytic(HestonRef {
+            s0,
+            k: strike,
+            r,
+            t,
+            v0: 0.04,
+            kappa: 5.0,
+            theta: 0.04,
+            xi: 1e-3,
+            rho: -0.7,
+        });
+        assert!(
+            (heston_bs_limit - bs_ref).abs() < 1e-3,
+            "Heston semi-analytic BS limit {heston_bs_limit} vs BS {bs_ref}"
+        );
+
+        let ref_price = heston_call_semi_analytic(HestonRef {
+            s0,
+            k: strike,
+            r,
+            t,
+            v0: 0.04,
+            kappa: 5.0,
+            theta: 0.04,
+            xi: 0.5,
+            rho: -0.7,
+        });
+
+        const PATHS: usize = 25_000;
+        const STEPS: usize = 100;
+        let dt = Positive::new_decimal(dec!(0.01))?;
+        let discount = (-r * t).exp();
+        let walk_type = WalkType::Heston {
+            dt,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+            kappa: Positive::new_decimal(dec!(5.0))?,
+            theta: Positive::new_decimal(dec!(0.04))?,
+            xi: Positive::new_decimal(dec!(0.50))?,
+            rho: dec!(-0.7),
+        };
+        let payoffs: Vec<f64> = (0..PATHS)
+            .into_par_iter()
+            .map(|i| {
+                let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                params.seed = Some(10_145_000_u64 + i as u64);
+                let path = TestWalker {}.heston(&params)?;
+                let st = decimal_to_f64(
+                    path.last()
+                        .copied()
+                        .ok_or_else(|| SimulationError::walk_error("empty heston path"))?
+                        .to_dec(),
+                )?;
+                Ok::<f64, SimulationError>((st - strike).max(0.0) * discount)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let n = payoffs.len() as f64;
+        let mc_price = payoffs.iter().sum::<f64>() / n;
+        let var_p = payoffs.iter().map(|&p| (p - mc_price).powi(2)).sum::<f64>() / (n - 1.0);
+        let se = (var_p / n).sqrt();
+        // Tolerance covers 5 Monte Carlo standard errors plus Euler-Maruyama
+        // variance discretization bias at dt = 0.01 (0.10 on a ~10.2 call).
+        let tolerance = 5.0 * se + 0.10;
+        assert!(
+            (mc_price - ref_price).abs() <= tolerance,
+            "Heston MC call {mc_price} differs from semi-analytic {ref_price} by more than {tolerance} (SE={se})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_heston_scale_invariance_draw_count_and_gbm_reduction() -> Result<(), SimulationError> {
+        use rayon::prelude::*;
+
+        let walk_type = WalkType::Heston {
+            dt: Positive::new_decimal(dec!(0.004))?,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+            kappa: Positive::new_decimal(dec!(2.0))?,
+            theta: Positive::new_decimal(dec!(0.04))?,
+            xi: Positive::new_decimal(dec!(0.30))?,
+            rho: dec!(-0.7),
+        };
+        let mut p1 = create_test_params(16, 1.0, 100.0, walk_type.clone());
+        p1.seed = Some(1014);
+        let mut p2 = create_test_params(16, 1.0, 350.0, walk_type.clone());
+        p2.seed = Some(1014);
+
+        let path1 = TestWalker {}.heston_with_vol(&p1)?;
+        let path2 = TestWalker {}.heston_with_vol(&p2)?;
+        let scale = dec!(3.5);
+        for (a, b) in path1.prices.iter().zip(&path2.prices) {
+            let expected = a.to_dec() * scale;
+            assert!(
+                (b.to_dec() - expected).abs() <= dec!(0.000000000001) * expected,
+                "Heston scale invariance broken: {} vs {}",
+                b.to_dec(),
+                expected
+            );
+        }
+        assert_eq!(path1.vols, path2.vols);
+
+        // Exact draw count and order: 2 normal draws per step (`z1`, `z_indep`).
+        let mut rng_kernel = deterministic_rng(1014);
+        let mut rng_ref = deterministic_rng(1014);
+        let _ = heston_path(&p1, &mut rng_kernel)?;
+        for _ in 1..p1.size {
+            let _ = decimal_normal_sample_with(&mut rng_ref);
+            let _ = decimal_normal_sample_with(&mut rng_ref);
+        }
+        assert_eq!(
+            decimal_normal_sample_with(&mut rng_kernel),
+            decimal_normal_sample_with(&mut rng_ref)
+        );
+
+        // Reduction to GBM when xi = 0 and v0 = theta: terminal distribution
+        // matches the GBM walk after #1013.
+        const PATHS: usize = 10_000;
+        const STEPS: usize = 20;
+        let dt = Positive::new_decimal(dec!(0.05))?;
+        let heston_gbm = WalkType::Heston {
+            dt,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+            kappa: Positive::new_decimal(dec!(3.0))?,
+            theta: Positive::new_decimal(dec!(0.04))?,
+            xi: Positive::ZERO,
+            rho: dec!(-0.7),
+        };
+        let gbm = WalkType::GeometricBrownian {
+            dt,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+        };
+        let sample_log_stats =
+            |wt: WalkType, base_seed: u64| -> Result<(f64, f64, f64), SimulationError> {
+                let logs: Vec<f64> = (0..PATHS)
+                    .into_par_iter()
+                    .map(|i| {
+                        let mut params = create_test_params(STEPS + 1, 1.0, 100.0, wt.clone());
+                        params.seed = Some(base_seed + i as u64);
+                        let path = TestWalker {}.generate(&params)?;
+                        let st = decimal_to_f64(
+                            path.last()
+                                .copied()
+                                .ok_or_else(|| SimulationError::walk_error("empty path"))?
+                                .to_dec(),
+                        )?;
+                        Ok::<f64, SimulationError>((st / 100.0).ln())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let n = logs.len() as f64;
+                let mean = logs.iter().sum::<f64>() / n;
+                let var = logs.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+                let se = (var / n).sqrt();
+                Ok((mean, var, se))
+            };
+        let (h_mean, h_var, h_se) = sample_log_stats(heston_gbm, 10_148_000)?;
+        let (g_mean, g_var, g_se) = sample_log_stats(gbm, 10_149_000)?;
+        let se_diff = (h_se * h_se + g_se * g_se).sqrt();
+        assert!(
+            (h_mean - g_mean).abs() <= 5.0 * se_diff,
+            "Heston (xi=0) log-return mean {h_mean} differs from GBM {g_mean} (5 SE = {})",
+            5.0 * se_diff
+        );
+        let se_var_diff =
+            (h_var * h_var + g_var * g_var).sqrt() * (2.0 / ((PATHS - 1) as f64)).sqrt();
+        assert!(
+            (h_var - g_var).abs() <= 5.0 * se_var_diff,
+            "Heston (xi=0) log-return var {h_var} differs from GBM {g_var} (5 SE = {})",
+            5.0 * se_var_diff
+        );
         Ok(())
     }
 

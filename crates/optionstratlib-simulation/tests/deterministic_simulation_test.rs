@@ -514,17 +514,21 @@ fn test_deterministic_garch_seeded_path_matches_pinned() {
 
 #[test]
 fn test_deterministic_heston_seeded_path_matches_pinned() {
+    // Re-baselined price path by #1014: Heston now uses the adapted
+    // start-of-step variance `v_t` with the `-0.5 * v_t * dt` Itô correction
+    // instead of the anticipatory `avg_variance`. The volatility path below
+    // is unchanged.
     assert_pinned(
         heston(),
         &[
             dec!(100),
-            dec!(100.10797485303018063429261440),
-            dec!(100.45910281820872985786868901),
-            dec!(99.64429767193199361036681509),
-            dec!(99.91439416786448225262199508),
-            dec!(98.25346385711291601466096016),
-            dec!(100.50930031058966009549883617),
-            dec!(100.04233843138424897194720108),
+            dec!(100.099869978976100),
+            dec!(100.44563997256915567905366458),
+            dec!(99.62940205072908370784672944),
+            dec!(99.88617824692559929630117043),
+            dec!(98.18554115366124220855003134),
+            dec!(100.50180277725599874596981186),
+            dec!(100.02584283984115181299547533),
         ],
         Some(&[
             dec!(0.2),
