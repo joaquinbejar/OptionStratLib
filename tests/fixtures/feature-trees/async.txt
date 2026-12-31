@@ -72,6 +72,7 @@ jobserver -> getrandom
 jobserver -> libc
 js-sys -> cfg-if
 js-sys -> futures-util
+js-sys -> tokio
 js-sys -> wasm-bindgen
 lzma-rust2 -> sha2
 matrixmultiply -> autocfg

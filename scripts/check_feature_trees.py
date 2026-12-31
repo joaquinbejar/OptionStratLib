@@ -122,15 +122,18 @@ BACKEND_RULES: dict[str, tuple[set[str], set[str]]] = {
     "schema": (set(), HEADLESS),
     "pricing": (set(), HEADLESS),
     "simulation": (set(), HEADLESS),
-    "io": (set(), HEADLESS),
+    # `io` brings `zip` -> `time` -> `js-sys`, whose emscripten target adds an
+    # optional `tokio` edge under `--target all` (`ONLY_VIA`).
+    "io": (set(), PLOTLY | EXPORT_STACK | {"reqwest"} | VISUALIZATION_CRATE | NATIVE_EXPORT),
     "analytics": (set(), HEADLESS),
     "strategies": (set(), HEADLESS),
     # `async` is `tokio` in the market crate and nothing else: no HTTP client
     # or export stack.
     "async": ({"tokio"}, PLOTLY | EXPORT_STACK | {"reqwest"} | VISUALIZATION_CRATE | NATIVE_EXPORT),
     # Every capability and no backend: the visualization crate is in, Plotly,
-    # the exporter and the async runtime are not.
-    "default": (VISUALIZATION_CRATE, PLOTLY | EXPORT_STACK | RUNTIME | NATIVE_EXPORT),
+    # the exporter and the async runtime are not (`js-sys` only for emscripten
+    # under `--target all`, checked by `ONLY_VIA`).
+    "default": (VISUALIZATION_CRATE, PLOTLY | EXPORT_STACK | {"reqwest"} | NATIVE_EXPORT),
     "minimal": (set(), HEADLESS),
     "synthetic": (set(), HEADLESS),
     "backtest": (set(), HEADLESS),
@@ -195,11 +198,17 @@ NO_SCHEMA_COMPONENTS = {"optionstratlib-visualization"}
 
 
 # Packages a surface tolerates only as a child of the named parents.
+# `js-sys` (>= 0.3.108) declares a `cfg(all(target_os = "emscripten",
+# wasm_bindgen_unstable_tokio))` dependency on `tokio`, which `--target all`
+# surfaces on every feature set that resolves `js-sys` (via `zip` -> `time` or
+# `plotly` -> `wasm-bindgen-futures`). Native host builds never resolve it.
 ONLY_VIA: dict[str, dict[str, set[str]]] = {
-    "plotly": {"tokio": {"wasm-bindgen-futures"}},
-    "static_export": {"tokio": {"wasm-bindgen-futures"}},
-    "async": {"tokio": {"optionstratlib-market"}},
-    "static_export_async": {"tokio": {"optionstratlib-market", "wasm-bindgen-futures"}},
+    "io": {"tokio": {"js-sys"}},
+    "default": {"tokio": {"js-sys"}},
+    "plotly": {"tokio": {"wasm-bindgen-futures", "js-sys"}},
+    "static_export": {"tokio": {"wasm-bindgen-futures", "js-sys"}},
+    "async": {"tokio": {"optionstratlib-market", "js-sys"}},
+    "static_export_async": {"tokio": {"optionstratlib-market", "wasm-bindgen-futures", "js-sys"}},
 }
 
 
@@ -377,7 +386,16 @@ def self_test() -> int:
         "async resolves reqwest": ("async", graph("tokio", "reqwest"), 1),
         "default is clean": ("default", graph(), 0),
         "default resolves the exporter": ("default", graph("plotly_static"), 1),
-        "default resolves tokio": ("default", graph("tokio"), 1),
+        "default resolves tokio through another parent": (
+            "default",
+            graph("tokio") + ["optionstratlib -> tokio"],
+            1,
+        ),
+        "default may resolve tokio via js-sys for emscripten": (
+            "default",
+            graph("tokio", "js-sys") + ["js-sys -> tokio"],
+            0,
+        ),
         "visualization is clean": ("visualization", graph("optionstratlib-visualization"), 0),
         "visualization lost its crate": ("visualization", graph("-optionstratlib-visualization"), 1),
         "visualization resolves plotly": ("visualization", graph("optionstratlib-visualization", "plotly"), 1),

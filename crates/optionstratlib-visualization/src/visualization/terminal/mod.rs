@@ -20,8 +20,8 @@
 //!
 //! | Report | Trait | Methods |
 //! | --- | --- | --- |
-//! | option chain | [`ChainReport`](crate::visualization::terminal::ChainReport) | `render_table`, `print_table` |
-//! | simulation statistics | [`SimulationReport`](crate::visualization::terminal::SimulationReport) | `render_summary`, `print_summary`, `render_individual_results`, `print_individual_results` |
+//! | option chain | [`ChainReport`] | `render_table`, `print_table` |
+//! | simulation statistics | [`SimulationReport`] | `render_summary`, `print_summary`, `render_individual_results`, `print_individual_results` |
 //!
 //! ```rust
 //! use optionstratlib_core::model::Positive;
