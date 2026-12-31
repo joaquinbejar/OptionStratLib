@@ -140,11 +140,11 @@ fn jump_diffusion() -> WalkType {
         dt: dt(),
         drift: dec!(0.05),
         volatility: pos(dec!(0.2)),
-        // `λ·dt = 0.4`, so the jump branch fires within the short pinned
-        // path; a realistic one jump a year would almost never reach it.
+        // `λ·dt = 0.4`, so the Poisson jump count fires within the short pinned
+        // path; log-return jump parameters updated for #1012.
         intensity: pos(dec!(100)),
-        jump_mean: dec!(-1),
-        jump_volatility: pos(dec!(2)),
+        jump_mean: dec!(-0.02),
+        jump_volatility: pos(dec!(0.05)),
     }
 }
 
@@ -259,6 +259,7 @@ fn uses_f64_kernel(walk_type: &WalkType) -> bool {
         walk_type,
         WalkType::GeometricBrownian { .. }
             | WalkType::LogReturns { .. }
+            | WalkType::JumpDiffusion { .. }
             | WalkType::Garch { .. }
             | WalkType::Heston { .. }
             | WalkType::Telegraph { .. }
@@ -467,19 +468,21 @@ fn test_deterministic_mean_reverting_seeded_path_matches_pinned() {
 
 #[test]
 fn test_deterministic_jump_diffusion_seeded_path_matches_pinned() {
-    // Re-baselined by #684: the jump trial now draws a genuine U(0,1), so
-    // `P(jump) = λ·dt = 0.4` per step instead of `Φ(0.4)`.
+    // Re-baselined by #1012: JumpDiffusion now implements Merton's (1976)
+    // log-return transition with Poisson(λ·dt) jump counts, log-return jump
+    // sizes (`jump_mean = -0.02`, `jump_volatility = 0.05`), and the
+    // `-0.5 * σ² - λ * k̄` drift adjustment.
     assert_pinned(
         jump_diffusion(),
         &[
             dec!(100),
-            dec!(100.08802014209121235202940205),
-            dec!(100.42064822804596520422076232),
-            dec!(99.57712864670563978447619335),
-            dec!(99.82158685372681364852693795),
-            dec!(100.82133776726378230222513836),
-            dec!(98.59969284016619166847340400),
-            dec!(95.63425965993297671711051973),
+            dec!(100.846394466143500),
+            dec!(101.94872538689787525625190940),
+            dec!(101.86192970362278018850812477),
+            dec!(89.39609251125119095853275330),
+            dec!(92.17924434834388002127834932),
+            dec!(92.39859606526288720564577862),
+            dec!(93.11921448697153977080656072),
         ],
         None,
     );

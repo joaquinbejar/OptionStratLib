@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `WalkType::JumpDiffusion` in `optionstratlib-simulation` now implements Merton's (1976)
+  exact log-return jump-diffusion transition (#1012):
+  `ln(S_{t+dt}/S_t) = (μ - 0.5 * σ² - λ * k̄) * dt + σ * √dt * Z + Σ_{i=1}^{N} J_i` with
+  `N ~ Poisson(λ * dt)`, `J_i ~ N(jump_mean, jump_volatility²)`, and
+  `k̄ = exp(jump_mean + 0.5 * jump_volatility²) - 1`. Positivity is preserved without
+  clamping at zero, paths are scale-invariant, and `drift` is the annualized arithmetic
+  total expected return (jumps included).
+  - **Migration note (unit change):** This is a silent behaviour change — `jump_mean` and
+    `jump_volatility` now represent log-return units rather than currency/price units
+    (e.g., `jump_mean = -0.02` is a ~`-1.98%` price move, whereas `-1` is ~`-63%`), `drift`
+    is now the total expected return including jumps, and jump counts are drawn from a
+    Poisson distribution rather than a Bernoulli trial. All seeded `JumpDiffusion` paths
+    change.
 - `WalkType::Garch` and `WalkType::Telegraph` in `optionstratlib-simulation` now apply the
   Itô correction `-0.5 * σ_t² * dt` in `garch_path` and `telegraph_path` (#1015), restoring
   `E[S_T] = S_0 * exp(drift * T)` and exact martingale behavior when `drift = 0`.
