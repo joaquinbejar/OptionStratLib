@@ -180,6 +180,7 @@
 
 mod arbitrage;
 mod jaeckel;
+mod lets_be_rational;
 mod surface;
 mod svi;
 mod traits;

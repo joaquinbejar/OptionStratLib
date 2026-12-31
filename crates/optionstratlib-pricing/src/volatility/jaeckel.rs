@@ -2,10 +2,14 @@
 
 use crate::error::VolatilityError;
 use crate::pricing::black_scholes_model::discounted_european_legs;
-use implied_vol::{DefaultSpecialFn, ImpliedBlackVolatilityNormalised, SpecialFn, solver::Jaeckel};
+use crate::volatility::lets_be_rational::{inverse_norm_cdf, norm_cdf, total_volatility};
 use optionstratlib_core::model::decimal::{d_sub, decimal_to_f64, finite_decimal};
 use optionstratlib_core::model::{OptionStyle, OptionType, Options, Positive};
 use rust_decimal::Decimal;
+
+/// Relative error of the upper gap up to which Jäckel's estimate is kept: the
+/// rounding of the two normal tails and their sum stays below it.
+const GAP_TOLERANCE: f64 = 32.0 * f64::EPSILON;
 
 /// Annualized Black-Scholes IV of a European call or put, as a fraction.
 ///
@@ -20,8 +24,14 @@ use rust_decimal::Decimal;
 ///
 /// # Errors
 ///
-/// Returns [`VolatilityError::OptionError`] for other exercise types.
-/// Expiry, discounting, price-bound and numeric errors propagate.
+/// - [`VolatilityError::OptionError`] when the option is not European, or when
+///   the underlying or the strike is zero, or discounts to zero.
+/// - [`VolatilityError::InvalidTime`] when the option has expired.
+/// - [`VolatilityError::InvalidPrice`] when the premium is not strictly between
+///   the discounted intrinsic value and the discounted upper bound.
+/// - [`VolatilityError::NumericalFailure`] when the volatility cannot be
+///   resolved at the available precision.
+/// - Errors of the expiry conversion and of the discounting propagate.
 pub fn implied_volatility_jaeckel(
     market_price: Positive,
     option: &Options,
@@ -52,12 +62,13 @@ pub fn implied_volatility_jaeckel(
 ///
 /// # Errors
 ///
-/// Requires positive forward, strike and maturity. A call premium must lie
-/// strictly between `max(F-K, 0)` and `F`, and a put premium strictly
-/// between `max(K-F, 0)` and `K`. At either endpoint there is no strictly
-/// positive finite IV. Returns [`VolatilityError::InvalidPrice`] for an
-/// out-of-band premium and [`VolatilityError::NumericalFailure`] when the
-/// floating-point kernel or the decimal result cannot resolve an interior quote.
+/// - [`VolatilityError::InvalidTime`] when `maturity` is zero.
+/// - [`VolatilityError::OptionError`] when `forward` or `strike` is zero.
+/// - [`VolatilityError::InvalidPrice`] when `price` is not strictly between
+///   `max(F-K, 0)` and `F` for a call, or `max(K-F, 0)` and `K` for a put. At
+///   either end there is no strictly positive finite volatility.
+/// - [`VolatilityError::NumericalFailure`] when the volatility cannot be
+///   resolved at the available precision.
 ///
 /// # Examples
 ///
@@ -135,19 +146,14 @@ fn black_iv(
     let total_vol = if spread.is_zero() && gap < time_value {
         // At the money, gap/F = 2*Phi(-total_vol/2). Taking the quantile
         // of the gap preserves Decimal quotes even when price/F rounds to 1.
-        -2.0 * DefaultSpecialFn::inverse_norm_cdf(0.5 * relative_gap)
+        -2.0 * inverse_norm_cdf(0.5 * relative_gap)
     } else {
         // ln(large/small) retains close strikes even when their f64 values coincide.
         let log_moneyness = (decimal_to_f64(spread.abs())? / smaller_leg).ln_1p();
         let larger_leg = decimal_to_f64(upper.max(other))?;
         let product = smaller_leg * larger_leg;
         let scale = product.sqrt(); // scan-banned: allow -- positive Decimal legs have an f64 product between 1e-56 and 1e58
-        let estimate = ImpliedBlackVolatilityNormalised::builder()
-            .log_moneyness(-log_moneyness)
-            .normalised_price(decimal_to_f64(time_value)? / scale)
-            .build()
-            .and_then(|inputs| inputs.calculate_with::<Jaeckel>())
-            .filter(|vol| vol.is_finite() && *vol > 0.0);
+        let estimate = total_volatility(decimal_to_f64(time_value)? / scale, -log_moneyness);
         if gap < time_value {
             upper_tail_volatility(
                 log_moneyness,
@@ -171,11 +177,10 @@ fn black_iv(
 fn upper_tail_volatility(x: f64, leg_ratio: f64, gap: f64, estimate: Option<f64>) -> f64 {
     let gap_at = |vol: f64| {
         let h = x / vol;
-        DefaultSpecialFn::norm_cdf(h - 0.5 * vol)
-            + leg_ratio * DefaultSpecialFn::norm_cdf(-h - 0.5 * vol)
+        norm_cdf(h - 0.5 * vol) + leg_ratio * norm_cdf(-h - 0.5 * vol)
     };
     if let Some(vol) = estimate
-        && (gap_at(vol) - gap).abs() <= 32.0 * f64::EPSILON * gap
+        && (gap_at(vol) - gap).abs() <= GAP_TOLERANCE * gap
     {
         return vol;
     }
@@ -184,7 +189,7 @@ fn upper_tail_volatility(x: f64, leg_ratio: f64, gap: f64, estimate: Option<f64>
     // Hence Phi(z) <= gap <= 2*Phi(z), giving a finite bracket even when
     // the normalized premium rounded all the way to the cap.
     let vol_at = |p| {
-        let z = DefaultSpecialFn::inverse_norm_cdf(p);
+        let z = inverse_norm_cdf(p);
         (z * z + 2.0 * x).sqrt() - z // scan-banned: allow -- the radicand is nonnegative and finite for Decimal price legs
     };
     let (mut low, mut high) = (vol_at(gap), vol_at(0.5 * gap));

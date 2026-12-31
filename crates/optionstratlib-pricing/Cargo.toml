@@ -28,7 +28,6 @@ features = ["schema"]
 
 [dependencies]
 chrono = { workspace = true }
-implied-vol = { workspace = true }
 optionstratlib-core = { workspace = true }
 optionstratlib-math = { workspace = true }
 num-traits = { workspace = true }

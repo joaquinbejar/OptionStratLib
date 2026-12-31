@@ -312,7 +312,7 @@ Comprehensive trading strategy implementations:
 #### **Volatility** (`volatility/`)
 Volatility modeling and analysis:
 - `utils.rs`: Implied volatility (Newton's method with a bisection fallback) and estimators
-- `jaeckel.rs` uses the `implied-vol` Jäckel solver for European calls and puts
+- `jaeckel.rs`: Jäckel's *Let's Be Rational* for European calls and puts
 - `traits.rs`: Volatility model interfaces
 - `svi.rs`: Raw SVI slices and their weighted calibration
 - `arbitrage.rs`: Butterfly and calendar checks of slices and surfaces, on a grid
