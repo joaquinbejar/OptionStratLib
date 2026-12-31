@@ -487,17 +487,20 @@ fn test_deterministic_jump_diffusion_seeded_path_matches_pinned() {
 
 #[test]
 fn test_deterministic_garch_seeded_path_matches_pinned() {
+    // Re-baselined price path by #1015: GARCH now applies the `-0.5 * σ_t² * dt`
+    // Itô correction so `drift` is the annualized arithmetic expected return.
+    // The conditional volatility path below is unchanged.
     assert_pinned(
         garch(),
         &[
             dec!(100),
-            dec!(100.10336688881653756421115303),
-            dec!(100.27596448549233680499900830),
-            dec!(100.58608280702028345797291000),
-            dec!(100.36578273056745709840065258),
-            dec!(99.70099235586621448566599385),
-            dec!(99.50531313351979873924938168),
-            dec!(99.71528447302393936213092865),
+            dec!(100.096159705862300),
+            dec!(100.26216744811752978684507361),
+            dec!(100.56616061712468463867372165),
+            dec!(100.34024621608689572425179496),
+            dec!(99.67033135040559996258981654),
+            dec!(99.46968921666275425465068038),
+            dec!(99.67476112219145716397298139),
         ],
         Some(&[
             dec!(0.2),
@@ -572,21 +575,20 @@ fn test_deterministic_custom_seeded_path_matches_pinned() {
 
 #[test]
 fn test_deterministic_telegraph_seeded_path_matches_pinned() {
-    // Re-baselined by #683: the regime switch now draws a genuine U(0,1),
-    // so `P(switch) = 1 - e^(-λ·dt) = 1 - e^(-1)` per step. The first four
-    // steps keep their values: the old and the new trial each consumed one
-    // word of the stream there and took the same decisions.
+    // Re-baselined price path by #1015: Telegraph now applies the
+    // `-0.5 * σ_t² * dt` Itô correction using the active regime volatility.
+    // The regime volatility path below is unchanged.
     assert_pinned(
         telegraph(),
         &[
             dec!(100),
-            dec!(100.51954860658225381004771531),
-            dec!(100.11818070957388553378674917),
-            dec!(100.50733678499377858361144734),
-            dec!(98.05950298691601264031720460),
-            dec!(99.21888939964810895011799167),
-            dec!(98.05223532103304649453577772),
-            dec!(97.57486799479786199841818131),
+            dec!(100.501456716152100),
+            dec!(100.09815907566212294293513537),
+            dec!(100.46915125272610580469520688),
+            dec!(98.00460503810370241672332956),
+            dec!(99.16135912918760092970343268),
+            dec!(97.97774393250228124468147799),
+            dec!(97.49878927232097307036453926),
         ],
         Some(&[
             dec!(0.2),

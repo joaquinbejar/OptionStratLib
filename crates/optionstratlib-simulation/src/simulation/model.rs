@@ -75,7 +75,10 @@ pub enum WalkType {
     Garch {
         /// Time step size (fraction of year: daily=1/365, weekly=1/52, etc.)
         dt: Positive,
-        /// Drift parameter (expected return)
+        /// Drift parameter: annualized arithmetic expected return `μ`.
+        ///
+        /// The log-return step applies the Itô correction `(μ - 0.5 * σ_t²) * dt`,
+        /// so `E[S_T] = S_0 * exp(μ * T)` and `drift = 0` is a martingale.
         drift: Decimal,
         /// Initial volatility parameter (starting volatility level)
         volatility: Positive,
@@ -126,7 +129,11 @@ pub enum WalkType {
     Telegraph {
         /// Time step size (fraction of year: daily=1/365, weekly=1/52, etc.)
         dt: Positive,
-        /// Drift parameter (expected return)
+        /// Drift parameter: annualized arithmetic expected return `μ`.
+        ///
+        /// The log-return step applies the Itô correction `(μ - 0.5 * σ_t²) * dt`
+        /// using the active regime volatility `σ_t`, so `E[S_T] = S_0 * exp(μ * T)`
+        /// and `drift = 0` is a martingale.
         drift: Decimal,
         /// Base volatility parameter (annualized standard deviation)
         volatility: Positive,
