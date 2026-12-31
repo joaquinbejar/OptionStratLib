@@ -55,19 +55,24 @@ pub enum WalkType {
         mean: Positive,
     },
 
-    /// Jump diffusion process (normal increments with occasional jumps)
+    /// Jump diffusion process (Merton log-return diffusion with Poisson jumps)
     JumpDiffusion {
         /// Time step size (fraction of year: daily=1/365, weekly=1/52, etc.)
         dt: Positive,
-        /// Drift parameter (expected return of continuous part)
+        /// Drift parameter: annualized arithmetic total expected return `μ`
+        /// (jumps included).
+        ///
+        /// The log-return step applies `(μ - 0.5 * σ² - λ * k̄) * dt` where
+        /// `k̄ = exp(jump_mean + 0.5 * jump_volatility²) - 1`, so
+        /// `E[S_T] = S_0 * exp(μ * T)` and `drift = 0` is a martingale.
         drift: Decimal,
         /// Volatility parameter (annualized standard deviation of continuous part)
         volatility: Positive,
-        /// Jump intensity (annual frequency of jumps)
+        /// Jump intensity `λ` (expected number of jumps per year)
         intensity: Positive,
-        /// Jump size mean (average jump magnitude)
+        /// Mean `μ_J` of the log-jump size `J` (e.g. `-0.02` is about `-1.98%` per jump)
         jump_mean: Decimal,
-        /// Jump size volatility (standard deviation of jump size)
+        /// Standard deviation `σ_J` of the log-jump size `J`
         jump_volatility: Positive,
     },
 

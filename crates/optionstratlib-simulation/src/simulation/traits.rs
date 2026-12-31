@@ -2,6 +2,7 @@ use crate::error::SimulationError;
 use crate::simulation::model::WalkPath;
 use crate::simulation::ou::ou_path;
 use crate::simulation::{WalkParams, WalkType, path_buffer};
+use num_traits::ToPrimitive;
 use optionstratlib_core::model::Positive;
 use optionstratlib_core::model::decimal::{
     d_add, d_exp, d_exp_f64, d_mul, d_sqrt, d_sqrt_f64, d_sub, decimal_normal_sample_with,
@@ -9,6 +10,7 @@ use optionstratlib_core::model::decimal::{
 };
 use optionstratlib_core::utils::deterministic_rng;
 use rand::Rng;
+use rand_distr::{Distribution, Poisson};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use std::convert::TryInto;
@@ -17,6 +19,10 @@ use std::ops::AddAssign;
 
 /// Factor `1/2` used by the Itô correction `-0.5 * σ² * dt`.
 const HALF: Decimal = dec!(0.5);
+
+/// Upper bound on the per-step Poisson rate `λ * dt` accepted by
+/// `jump_diffusion_path`, keeping the per-jump normal draw loop bounded.
+const MAX_POISSON_RATE: f64 = 1_000_000.0;
 
 /// Runs a built-in walk kernel on the random stream `params.seed` selects.
 ///
@@ -767,11 +773,15 @@ where
     }
 }
 
-/// Built-in jump-diffusion kernel, drawing its normal and uniform samples
-/// from `rng`.
+/// Built-in Merton (1976) log-return jump-diffusion kernel, drawing its
+/// normal and Poisson samples from `rng`.
 ///
-/// Each step draws the diffusion normal, then the uniform of the jump
-/// trial, then, only when the trial fires, the normal of the jump size.
+/// Each step draws the diffusion standard normal `Z`, then (when
+/// `intensity * dt > 0`) samples the jump count `N ~ Poisson(intensity * dt)`
+/// from `rng`, and finally draws `N` independent standard normals for the
+/// log-jump sizes `J_i ~ N(jump_mean, jump_volatility^2)`. When
+/// `intensity == 0` or `dt == 0`, no Poisson or jump-size draws are made and
+/// the random stream matches [`geometric_brownian_path`].
 fn jump_diffusion_path<X, Y, R>(
     params: &WalkParams<X, Y>,
     rng: &mut R,
@@ -791,49 +801,115 @@ where
             jump_volatility,
         } => {
             let mut values = path_buffer(params.size, 1)?;
-            let mut x: Decimal = params.ystep_as_positive()?.to_dec();
-            values.push(Positive::new_decimal(x).unwrap_or(Positive::ZERO));
+            let mut price: Positive = params.ystep_as_positive()?;
+            values.push(price);
 
             let sqrt_dt = p_sqrt(&dt, "simulation::traits::jump_diffusion")?;
             let lambda_dt = intensity.checked_mul(&dt)?;
+            let poisson = if lambda_dt.is_zero() {
+                None
+            } else {
+                let rate = decimal_to_f64(lambda_dt.to_dec())?;
+                if !rate.is_finite() || rate > MAX_POISSON_RATE {
+                    return Err(SimulationError::invalid_parameters(&format!(
+                        "JumpDiffusion: Poisson rate lambda * dt = {lambda_dt} exceeds sampler limit {MAX_POISSON_RATE}"
+                    )));
+                }
+                let dist = Poisson::<f64>::new(rate).map_err(|e| {
+                    SimulationError::invalid_parameters(&format!(
+                        "JumpDiffusion: invalid Poisson rate lambda * dt = {lambda_dt}: {e}"
+                    ))
+                })?;
+                Some(dist)
+            };
+
+            if params.size <= 1 {
+                return Ok(values);
+            }
+
+            // Merton jump compensator: λ * k̄, where k̄ = exp(μ_J + ½σ_J²) - 1.
+            let compensator = if intensity.is_zero() {
+                Decimal::ZERO
+            } else {
+                let half_jump_var = d_mul(
+                    HALF,
+                    d_mul(
+                        jump_volatility.to_dec(),
+                        jump_volatility.to_dec(),
+                        "simulation::jump::compensator",
+                    )?,
+                    "simulation::jump::compensator",
+                )?;
+                let k_bar = d_sub(
+                    d_exp_f64(
+                        d_add(jump_mean, half_jump_var, "simulation::jump::compensator")?,
+                        "simulation::jump::compensator",
+                    )?,
+                    Decimal::ONE,
+                    "simulation::jump::compensator",
+                )?;
+                d_mul(intensity.to_dec(), k_bar, "simulation::jump::compensator")?
+            };
+
+            // (μ - ½σ² - λ * k̄) * dt
+            let half_sigma_sq = d_mul(
+                HALF,
+                d_mul(
+                    volatility.to_dec(),
+                    volatility.to_dec(),
+                    "simulation::jump::ito",
+                )?,
+                "simulation::jump::ito",
+            )?;
+            let drift_dt = d_mul(
+                d_sub(
+                    d_sub(drift, half_sigma_sq, "simulation::jump::ito")?,
+                    compensator,
+                    "simulation::jump::drift",
+                )?,
+                dt.to_dec(),
+                "simulation::jump::drift",
+            )?;
 
             for _ in 1..params.size {
                 let z = decimal_normal_sample_with(rng);
-                let sigma_abs = d_mul(volatility.to_dec(), x, "simulation::jump::sigma_abs")?;
                 let diffusion = d_mul(
-                    d_mul(sigma_abs, sqrt_dt.to_dec(), "simulation::jump::diffusion")?,
+                    d_mul(
+                        volatility.to_dec(),
+                        sqrt_dt.to_dec(),
+                        "simulation::jump::diffusion",
+                    )?,
                     z,
                     "simulation::jump::diffusion",
                 )?;
 
-                let drift_term = d_mul(drift, dt.to_dec(), "simulation::jump::drift")?;
-                // Bernoulli(λdt) trial on a genuine U(0,1) draw (#684):
-                // `P(u < λdt) = λdt`, and a step with `λdt >= 1` always jumps.
-                let jump = if decimal_uniform_sample_with(rng) < lambda_dt.to_dec() {
-                    d_add(
-                        jump_mean,
-                        d_mul(
-                            decimal_normal_sample_with(rng),
-                            jump_volatility.to_dec(),
+                let mut jump_sum = Decimal::ZERO;
+                if let Some(ref dist) = poisson {
+                    let count_f64 = dist.sample(rng);
+                    let n_jumps = count_f64.to_u64().ok_or_else(|| {
+                        SimulationError::non_finite("simulation::jump::poisson_count", count_f64)
+                    })?;
+                    for _ in 0..n_jumps {
+                        let j = d_add(
+                            jump_mean,
+                            d_mul(
+                                decimal_normal_sample_with(rng),
+                                jump_volatility.to_dec(),
+                                "simulation::jump::size",
+                            )?,
                             "simulation::jump::size",
-                        )?,
-                        "simulation::jump::size",
-                    )?
-                } else {
-                    Decimal::ZERO
-                };
+                        )?;
+                        jump_sum = d_add(jump_sum, j, "simulation::jump::sum")?;
+                    }
+                }
 
-                x = d_add(
-                    x,
-                    d_add(
-                        d_add(drift_term, diffusion, "simulation::jump::step")?,
-                        jump,
-                        "simulation::jump::step",
-                    )?,
-                    "simulation::jump::step",
+                let log_return = d_add(
+                    d_add(drift_dt, diffusion, "simulation::jump::log_return")?,
+                    jump_sum,
+                    "simulation::jump::log_return",
                 )?;
-                x = x.max(Decimal::ZERO);
-                values.push(Positive::new_decimal(x).unwrap_or(Positive::ZERO));
+                price = price.checked_mul_dec(d_exp_f64(log_return, "simulation::jump::price")?)?;
+                values.push(price);
             }
 
             Ok(values)
@@ -1765,13 +1841,18 @@ mod tests_walk_type_able {
         Ok(())
     }
 
-    /// Counts the jumps of a seeded jump-diffusion path with no diffusion
-    /// and no drift, where every jump moves the price by exactly `+1`.
-    fn count_jumps(
+    /// Recovers the per-step Poisson jump counts of a seeded jump-diffusion
+    /// path with zero diffusion and deterministic log-jump size `jump_mean`.
+    ///
+    /// Each step has log-return `-λ * k̄ * dt + N_t * jump_mean`, where
+    /// `k̄ = exp(jump_mean) - 1`, so `N_t` is recovered uniquely from the
+    /// ratio `S_{t+1} / S_t`.
+    fn jump_counts_per_step(
         steps: usize,
         intensity: Positive,
         dt: Positive,
-    ) -> Result<u64, SimulationError> {
+    ) -> Result<Vec<u64>, SimulationError> {
+        let jump_mean = dec!(0.01);
         let params = create_test_params(
             steps + 1,
             1.0,
@@ -1781,76 +1862,310 @@ mod tests_walk_type_able {
                 drift: Decimal::ZERO,
                 volatility: Positive::ZERO,
                 intensity,
-                jump_mean: Decimal::ONE,
+                jump_mean,
                 jump_volatility: Positive::ZERO,
             },
         );
         let path = TestWalker {}.jump_diffusion(&params)?;
         assert_eq!(path.len(), steps + 1);
-        let mut jumps = 0_u64;
+        let lambda_f = decimal_to_f64(intensity.to_dec())?;
+        let dt_f = decimal_to_f64(dt.to_dec())?;
+        let jm_f = 0.01_f64;
+        let k_bar = jm_f.exp() - 1.0;
+        let comp_dt = lambda_f * k_bar * dt_f;
+
+        let mut counts = Vec::with_capacity(steps);
         for pair in path.windows(2) {
-            let increment = pair[1].to_dec() - pair[0].to_dec();
-            if increment == Decimal::ONE {
-                jumps += 1;
-            } else {
-                assert_eq!(increment, Decimal::ZERO, "step moved without a jump");
-            }
+            let s0 = decimal_to_f64(pair[0].to_dec())?;
+            let s1 = decimal_to_f64(pair[1].to_dec())?;
+            let log_ret = (s1 / s0).ln();
+            let raw_n = (log_ret + comp_dt) / jm_f;
+            let rounded = raw_n.round();
+            assert!(
+                (raw_n - rounded).abs() < 1e-6 && rounded >= 0.0,
+                "step log-return {log_ret} did not match an integer jump count (raw={raw_n})"
+            );
+            counts.push(rounded as u64);
         }
-        Ok(jumps)
+        Ok(counts)
     }
 
-    /// Asserts that `jumps` out of `steps` Bernoulli(`p`) trials lie within
-    /// five standard errors, `5 * sqrt(steps * p * (1 - p))`, of the mean
-    /// `steps * p`. A correct kernel misses the band with probability below
-    /// 6e-7 for any seed.
-    fn assert_bernoulli_frequency(jumps: u64, steps: usize, p: f64) {
-        let n = steps as f64;
-        let mean = n * p;
-        let bound = 5.0 * (n * p * (1.0 - p)).sqrt();
+    /// Asserts that per-step jump counts match a `Poisson(rate)` mean and
+    /// variance within five standard errors.
+    fn assert_poisson_moments(counts: &[u64], rate: f64) {
+        let n = counts.len() as f64;
+        let mean = counts.iter().map(|&c| c as f64).sum::<f64>() / n;
+        let var = counts
+            .iter()
+            .map(|&c| (c as f64 - mean).powi(2))
+            .sum::<f64>()
+            / (n - 1.0);
+        // For X ~ Poisson(λ): E[X] = λ, Var(X) = λ, and Var(S²) = (λ + 2λ²) / n.
+        let se_mean = (rate / n).sqrt();
         assert!(
-            (jumps as f64 - mean).abs() < bound,
-            "{jumps} jumps in {steps} steps, expected {mean} +- {bound}"
+            (mean - rate).abs() <= 5.0 * se_mean,
+            "Poisson mean {mean} differs from λ·dt={rate} by more than 5 SE ({se_mean})"
+        );
+        let se_var = ((rate + 2.0 * rate * rate) / n).sqrt();
+        assert!(
+            (var - rate).abs() <= 5.0 * se_var,
+            "Poisson variance {var} differs from λ·dt={rate} by more than 5 SE ({se_var})"
         );
     }
 
     #[test]
     fn test_jump_diffusion_daily_jump_frequency_matches_lambda_dt() -> Result<(), SimulationError> {
-        // #684: one jump a year on daily steps, `λ·dt = 1 * 0.004 = 0.004`.
-        // 500_000 steps expect 2_000 jumps, standard error 44.6, so the band
-        // is 2_000 +- 223. The former normal-draw trial fired on about half
-        // of the steps, `Φ(0.004) ≈ 0.5016`, some 250_800 jumps.
-        const STEPS: usize = 500_000;
-        let jumps = count_jumps(STEPS, Positive::ONE, pos_or_panic!(0.004))?;
-        assert_bernoulli_frequency(jumps, STEPS, 0.004);
+        // One jump a year on daily steps: `λ·dt = 1 * 0.004 = 0.004`.
+        const STEPS: usize = 200_000;
+        let counts = jump_counts_per_step(STEPS, Positive::ONE, pos_or_panic!(0.004))?;
+        assert_poisson_moments(&counts, 0.004);
         Ok(())
     }
 
     #[test]
     fn test_jump_diffusion_frequent_jump_frequency_matches_lambda_dt() -> Result<(), SimulationError>
     {
-        // `λ·dt = 25 * 0.004 = 0.1`: 100_000 steps expect 10_000 jumps,
-        // standard error 94.9, band 10_000 +- 474.
-        const STEPS: usize = 100_000;
-        let jumps = count_jumps(STEPS, pos_or_panic!(25.0), pos_or_panic!(0.004))?;
-        assert_bernoulli_frequency(jumps, STEPS, 0.1);
+        // `λ·dt = 25 * 0.004 = 0.1`.
+        const STEPS: usize = 50_000;
+        let counts = jump_counts_per_step(STEPS, pos_or_panic!(25.0), pos_or_panic!(0.004))?;
+        assert_poisson_moments(&counts, 0.1);
         Ok(())
     }
 
     #[test]
-    fn test_jump_diffusion_lambda_dt_at_least_one_jumps_every_step() -> Result<(), SimulationError>
+    fn test_jump_diffusion_poisson_count_when_lambda_dt_at_least_one() -> Result<(), SimulationError>
     {
-        // `λ·dt = 1` is the Bernoulli limit: the uniform trial never exceeds it.
-        const STEPS: usize = 1_000;
-        let jumps = count_jumps(STEPS, pos_or_panic!(250.0), pos_or_panic!(0.004))?;
-        assert_eq!(jumps, STEPS as u64);
+        // `λ·dt = 375 * 0.004 = 1.5 >= 1`: a Poisson count produces both
+        // zero-jump steps (`P(0) = e^-1.5 ≈ 22.3%`) and multi-jump steps
+        // (`P(>= 2) ≈ 44.2%`), unlike a Bernoulli trial.
+        const STEPS: usize = 20_000;
+        let counts = jump_counts_per_step(STEPS, pos_or_panic!(375.0), pos_or_panic!(0.004))?;
+        assert_poisson_moments(&counts, 1.5);
+        assert!(
+            counts.contains(&0),
+            "Poisson(1.5) must produce 0-jump steps"
+        );
+        assert!(
+            counts.iter().any(|&c| c >= 2),
+            "Poisson(1.5) must produce multi-jump steps"
+        );
         Ok(())
     }
 
     #[test]
     fn test_jump_diffusion_zero_intensity_never_jumps() -> Result<(), SimulationError> {
         const STEPS: usize = 1_000;
-        let jumps = count_jumps(STEPS, Positive::ZERO, pos_or_panic!(0.004))?;
-        assert_eq!(jumps, 0);
+        let counts = jump_counts_per_step(STEPS, Positive::ZERO, pos_or_panic!(0.004))?;
+        assert!(counts.iter().all(|&c| c == 0));
+        Ok(())
+    }
+
+    #[test]
+    fn test_jump_diffusion_sample_mean_matches_expected_return_zero_and_nonzero_drift()
+    -> Result<(), SimulationError> {
+        use rayon::prelude::*;
+
+        const PATHS: usize = 20_000;
+        const STEPS: usize = 20;
+        let dt = Positive::new_decimal(dec!(0.05))?;
+        let s0 = 100.0_f64;
+        let t = 1.0_f64;
+
+        for (case_idx, drift_dec) in [Decimal::ZERO, dec!(0.06)].into_iter().enumerate() {
+            let mu = decimal_to_f64(drift_dec)?;
+            let walk_type = WalkType::JumpDiffusion {
+                dt,
+                drift: drift_dec,
+                volatility: Positive::new_decimal(dec!(0.20))?,
+                intensity: Positive::new_decimal(dec!(2.0))?,
+                jump_mean: dec!(-0.05),
+                jump_volatility: Positive::new_decimal(dec!(0.10))?,
+            };
+            let terminals: Vec<f64> = (0..PATHS)
+                .into_par_iter()
+                .map(|i| {
+                    let seed = 10_120_000_u64 + (case_idx as u64) * 1_000_000 + i as u64;
+                    let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                    params.seed = Some(seed);
+                    let path = TestWalker {}.jump_diffusion(&params)?;
+                    let last = path
+                        .last()
+                        .copied()
+                        .ok_or_else(|| SimulationError::walk_error("empty jump diffusion path"))?;
+                    Ok::<f64, SimulationError>(decimal_to_f64(last.to_dec())?)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let n = terminals.len() as f64;
+            let mean_s = terminals.iter().sum::<f64>() / n;
+            let var_s = terminals.iter().map(|&s| (s - mean_s).powi(2)).sum::<f64>() / (n - 1.0);
+            let se_s = (var_s / n).sqrt();
+            let expected_s = s0 * (mu * t).exp();
+            assert!(
+                (mean_s - expected_s).abs() <= 5.0 * se_s,
+                "JumpDiffusion drift={drift_dec}: sample mean {mean_s} differs from S0*exp(mu*T)={expected_s} by more than 5 SE ({se_s})"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_jump_diffusion_monte_carlo_european_call_matches_merton_series()
+    -> Result<(), SimulationError> {
+        use optionstratlib_core::model::Options;
+        use optionstratlib_core::model::types::{OptionStyle, OptionType, Side};
+        use optionstratlib_pricing::pricing::black_scholes_model::black_scholes;
+        use rayon::prelude::*;
+
+        const PATHS: usize = 30_000;
+        const STEPS: usize = 20;
+        let dt = Positive::new_decimal(dec!(0.05))?;
+        let s0 = 100.0_f64;
+        let strike = 100.0_f64;
+        let r = 0.05_f64;
+        let t = 1.0_f64;
+        let sigma = 0.15_f64;
+        let lambda = 1.5_f64;
+        let mu_j = -0.05_f64;
+        let sigma_j = 0.12_f64;
+        let discount = (-r * t).exp();
+
+        // Merton (1976) exact Poisson-weighted Black-Scholes series.
+        let k_bar = (mu_j + 0.5 * sigma_j * sigma_j).exp() - 1.0;
+        let lambda_prime = lambda * (1.0 + k_bar);
+        let mut merton_price = 0.0_f64;
+        let mut factorial = 1.0_f64;
+        for n in 0..40_usize {
+            if n > 0 {
+                factorial *= n as f64;
+            }
+            let weight = (-lambda_prime * t).exp() * (lambda_prime * t).powi(n as i32) / factorial;
+            let r_n = r - lambda * k_bar + (n as f64) * (mu_j + 0.5 * sigma_j * sigma_j) / t;
+            let sigma_n = (sigma * sigma + (n as f64) * sigma_j * sigma_j / t).sqrt();
+            let opt = Options::new(
+                OptionType::European,
+                Side::Long,
+                "TEST".to_string(),
+                Positive::HUNDRED,
+                ExpirationDate::Days(Positive::new_decimal(dec!(365))?),
+                Positive::new(sigma_n)?,
+                Positive::ONE,
+                Positive::HUNDRED,
+                Decimal::from_f64_retain(r_n)
+                    .ok_or_else(|| SimulationError::non_finite("test::merton::r_n", r_n))?,
+                OptionStyle::Call,
+                Positive::ZERO,
+                None,
+            );
+            let bs_n = decimal_to_f64(black_scholes(&opt).map_err(|e| {
+                SimulationError::walk_error(&format!("black_scholes failed: {e}"))
+            })?)?;
+            merton_price += weight * bs_n;
+        }
+
+        let walk_type = WalkType::JumpDiffusion {
+            dt,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.15))?,
+            intensity: Positive::new_decimal(dec!(1.5))?,
+            jump_mean: dec!(-0.05),
+            jump_volatility: Positive::new_decimal(dec!(0.12))?,
+        };
+        let payoffs: Vec<f64> = (0..PATHS)
+            .into_par_iter()
+            .map(|i| {
+                let mut params = create_test_params(STEPS + 1, 1.0, s0, walk_type.clone());
+                params.seed = Some(10_125_000_u64 + i as u64);
+                let path = TestWalker {}.jump_diffusion(&params)?;
+                let st = decimal_to_f64(
+                    path.last()
+                        .copied()
+                        .ok_or_else(|| SimulationError::walk_error("empty jump path"))?
+                        .to_dec(),
+                )?;
+                Ok::<f64, SimulationError>((st - strike).max(0.0) * discount)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let n = payoffs.len() as f64;
+        let mc_price = payoffs.iter().sum::<f64>() / n;
+        let var_p = payoffs.iter().map(|&p| (p - mc_price).powi(2)).sum::<f64>() / (n - 1.0);
+        let se = (var_p / n).sqrt();
+        assert!(
+            (mc_price - merton_price).abs() <= 5.0 * se,
+            "JumpDiffusion MC call {mc_price} differs from Merton series {merton_price} by more than 5 SE ({se})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_jump_diffusion_scale_invariance_and_gbm_reduction() -> Result<(), SimulationError> {
+        let walk_type = WalkType::JumpDiffusion {
+            dt: Positive::new_decimal(dec!(0.004))?,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+            intensity: Positive::new_decimal(dec!(100.0))?,
+            jump_mean: dec!(-0.02),
+            jump_volatility: Positive::new_decimal(dec!(0.05))?,
+        };
+        let mut p1 = create_test_params(16, 1.0, 100.0, walk_type.clone());
+        p1.seed = Some(1012);
+        let mut p2 = create_test_params(16, 1.0, 350.0, walk_type);
+        p2.seed = Some(1012);
+
+        let path1 = TestWalker {}.jump_diffusion(&p1)?;
+        let path2 = TestWalker {}.jump_diffusion(&p2)?;
+        let scale = dec!(3.5);
+        for (a, b) in path1.iter().zip(&path2) {
+            let expected = a.to_dec() * scale;
+            assert!(
+                (b.to_dec() - expected).abs() <= dec!(0.000000000001) * expected,
+                "JumpDiffusion scale invariance broken: {} vs {}",
+                b.to_dec(),
+                expected
+            );
+        }
+
+        // With intensity = 0, JumpDiffusion reduces exactly to GBM (#1013).
+        let jd_zero = WalkType::JumpDiffusion {
+            dt: Positive::new_decimal(dec!(0.05))?,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+            intensity: Positive::ZERO,
+            jump_mean: dec!(-0.05),
+            jump_volatility: Positive::new_decimal(dec!(0.10))?,
+        };
+        let gbm = WalkType::GeometricBrownian {
+            dt: Positive::new_decimal(dec!(0.05))?,
+            drift: dec!(0.05),
+            volatility: Positive::new_decimal(dec!(0.20))?,
+        };
+        let mut p_jd = create_test_params(21, 1.0, 100.0, jd_zero);
+        p_jd.seed = Some(1012);
+        let mut p_gbm = create_test_params(21, 1.0, 100.0, gbm);
+        p_gbm.seed = Some(1012);
+        let path_jd = TestWalker {}.jump_diffusion(&p_jd)?;
+        let path_gbm = TestWalker {}.geometric_brownian(&p_gbm)?;
+        assert_eq!(path_jd, path_gbm);
+
+        // Excessively large Poisson rate returns a typed InvalidParameters error.
+        let invalid_rate = create_test_params(
+            4,
+            1.0,
+            100.0,
+            WalkType::JumpDiffusion {
+                dt: Positive::ONE,
+                drift: Decimal::ZERO,
+                volatility: Positive::new_decimal(dec!(0.20))?,
+                intensity: Positive::new_decimal(dec!(10_000_000))?,
+                jump_mean: Decimal::ZERO,
+                jump_volatility: Positive::new_decimal(dec!(0.05))?,
+            },
+        );
+        assert!(matches!(
+            TestWalker {}.jump_diffusion(&invalid_rate),
+            Err(SimulationError::InvalidParameters { .. })
+        ));
         Ok(())
     }
 
